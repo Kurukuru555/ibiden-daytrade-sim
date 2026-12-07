@@ -73,7 +73,7 @@ export default function App() {
   const [isPlaying, setIsPlaying] = useState(false);
   const [isEnded, setIsEnded] = useState(false);
   const [speed, setSpeed] = useState<PlaybackSpeed>(5);
-  const [blindMode, setBlindMode] = useState(false);
+  const [blindMode, setBlindMode] = useState(true);
   const [resetSignal, setResetSignal] = useState(0);
 
   // Chart UI state (on mobile start with RSI/MACD collapsed for larger candle area)
@@ -210,7 +210,9 @@ export default function App() {
       if (grouped.length === 0) throw new Error('有効な営業日データが見つかりませんでした。');
       setDays(grouped);
       setDataSourceLabel('同梱サンプル (ibiden_4062_1m.csv)');
-      initDaySession(grouped, 0);
+      const randomIdx = Math.floor(Math.random() * grouped.length);
+      setBlindMode(true);
+      initDaySession(grouped, randomIdx, true);
     } catch (err) {
       setLoadError(err instanceof Error ? err.message : 'サンプルCSVの読込に失敗しました。');
     }
@@ -230,7 +232,9 @@ export default function App() {
       setLoadError(null);
       setDays(grouped);
       setDataSourceLabel(sourceLabel);
-      initDaySession(grouped, 0);
+      const randomIdx = Math.floor(Math.random() * grouped.length);
+      setBlindMode(true);
+      initDaySession(grouped, randomIdx, true);
       const skipNote = skippedRows > 0 ? `（異常行 ${skippedRows}件スキップ）` : '';
       showToast(`${grouped.length}営業日・${bars.length.toLocaleString()}本の1分足を読込ました${skipNote}`);
     },
@@ -254,7 +258,9 @@ export default function App() {
       setLoadError(null);
       setDays(grouped);
       setDataSourceLabel('GAS JSON エンドポイント');
-      initDaySession(grouped, 0);
+      const randomIdx = Math.floor(Math.random() * grouped.length);
+      setBlindMode(true);
+      initDaySession(grouped, randomIdx, true);
       const skipNote = skippedRows > 0 ? `（異常行 ${skippedRows}件スキップ）` : '';
       showToast(`GASから${grouped.length}営業日・${bars.length.toLocaleString()}本を読込ました${skipNote}`);
     },
