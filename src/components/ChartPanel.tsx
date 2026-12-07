@@ -518,7 +518,7 @@ export const ChartPanel: React.FC<ChartPanelProps> = ({
     const candle = candleSeriesRef.current;
     if (!candle) return;
 
-    if (barsCount === 0 || executions.length === 0) {
+    if (!visibility.markers || barsCount === 0 || executions.length === 0) {
       candle.setMarkers([]);
       return;
     }
@@ -577,7 +577,7 @@ export const ChartPanel: React.FC<ChartPanelProps> = ({
     markers.sort((a, b) => Number(a.time) - Number(b.time));
     candle.setMarkers(markers);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [executions, barsCount, timeframe]);
+  }, [executions, barsCount, timeframe, visibility.markers]);
 
   const lastVwap = bundle.vwap.length > 0 ? bundle.vwap[bundle.vwap.length - 1].value : null;
 
@@ -619,6 +619,7 @@ export const ChartPanel: React.FC<ChartPanelProps> = ({
                 ['volume', '出来高', '#93a3bc'],
                 ['rsi', 'RSI', '#c084fc'],
                 ['macd', 'MACD', '#38bdf8'],
+                ['markers', '約定', '#22c55e'],
               ] as Array<[keyof IndicatorVisibility, string, string]>
             ).map(([key, label, color]) => (
               <button

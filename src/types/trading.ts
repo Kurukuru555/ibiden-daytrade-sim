@@ -102,6 +102,7 @@ export interface IndicatorVisibility {
   volume: boolean;
   rsi: boolean;
   macd: boolean;
+  markers: boolean;
 }
 
 export interface SessionStats {

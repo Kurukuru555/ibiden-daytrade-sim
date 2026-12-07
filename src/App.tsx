@@ -88,6 +88,7 @@ export default function App() {
       volume: true,
       rsi: !isMobile,
       macd: !isMobile,
+      markers: true,
     };
   });
 
