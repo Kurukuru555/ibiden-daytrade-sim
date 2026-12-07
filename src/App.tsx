@@ -57,6 +57,8 @@ interface PendingNanpinRequest {
 }
 
 const SPEEDS: PlaybackSpeed[] = [1, 2, 5, 10, 30];
+const CAPITAL_STORAGE_KEY = 'ibiden_sim_initial_capital';
+const MARGIN_LEVERAGE = 3.3;
 
 export default function App() {
   // Dataset state
@@ -105,6 +107,27 @@ export default function App() {
   const [orderType, setOrderType] = useState<OrderType>('MARKET');
   const [quantity, setQuantity] = useState(200);
   const [limitPrice, setLimitPrice] = useState(0);
+
+  // Capital state (default 1,000,000 JPY, configurable & persisted)
+  const [initialCapital, setInitialCapital] = useState<number>(() => {
+    try {
+      const saved = Number(window.localStorage.getItem(CAPITAL_STORAGE_KEY));
+      if (Number.isFinite(saved) && saved >= 100000) return Math.round(saved);
+    } catch {
+      // ignore
+    }
+    return 1000000;
+  });
+
+  const handleChangeInitialCapital = useCallback((val: number) => {
+    const safe = Math.max(100000, Math.round(val));
+    setInitialCapital(safe);
+    try {
+      window.localStorage.setItem(CAPITAL_STORAGE_KEY, String(safe));
+    } catch {
+      // ignore
+    }
+  }, []);
 
   // Discipline guard state
   const [discipline, setDiscipline] = useState<DisciplineSettings>({
@@ -317,6 +340,9 @@ export default function App() {
     [position, currentTimestampSec, currentMinuteOfDay]
   );
   const totalDayPnl = realizedPnl + unrealizedPnl;
+  const currentEquity = initialCapital + totalDayPnl;
+  const usedMarginValue = position && position.quantity > 0 ? position.avgPrice * position.quantity : 0;
+  const availableBuyingPower = Math.max(0, Math.floor(currentEquity * MARGIN_LEVERAGE - usedMarginValue));
 
   // Update intraday max drawdown (including open unrealized drawdown)
   useEffect(() => {
@@ -674,6 +700,26 @@ export default function App() {
         }
       }
 
+      // 1b. Margin buying power check for new / adding / flip-excess quantity
+      const orderPrice = effectiveType === 'MARKET' ? currentPrice : limitPrice;
+      const closeQty =
+        curPos && isOppositeDirection(curPos, side) ? Math.min(curPos.quantity, effectiveQty) : 0;
+      const newOpenQty = effectiveQty - closeQty;
+      if (newOpenQty > 0) {
+        const requiredValue = orderPrice * newOpenQty;
+        const maxPower = Math.max(0, currentEquity * MARGIN_LEVERAGE);
+        const remainingPower = Math.max(
+          0,
+          maxPower - (closeQty > 0 && closeQty === curPos?.quantity ? 0 : usedMarginValue)
+        );
+        if (requiredValue > remainingPower) {
+          showToast(
+            `信用建余力不足 (必要: ${Math.round(requiredValue / 10000).toLocaleString()}万円 / 余力: ${Math.floor(remainingPower / 10000).toLocaleString()}万円)`
+          );
+          return;
+        }
+      }
+
       // 2. Adverse nanpin warning check (pause playback while user decides)
       if (
         discipline.enabled &&
@@ -696,6 +742,7 @@ export default function App() {
     },
     [
       commitOrder,
+      currentEquity,
       currentMinuteOfDay,
       currentPrice,
       discipline.enabled,
@@ -708,6 +755,7 @@ export default function App() {
       orderType,
       quantity,
       showToast,
+      usedMarginValue,
     ]
   );
 
@@ -736,9 +784,14 @@ export default function App() {
       showToast('日次損失上限ロック中のためドテン新規はできません');
       return;
     }
+    const requiredForFlip = currentPrice * curPos.quantity;
+    if (requiredForFlip > Math.max(0, currentEquity * MARGIN_LEVERAGE)) {
+      showToast('信用建余力不足のためドテン反転できません');
+      return;
+    }
     const oppositeSide: Side = curPos.side === 'LONG' ? 'SELL' : 'BUY';
     commitOrder(oppositeSide, 'MARKET', curPos.quantity * 2, currentPrice, 'ドテン反転');
-  }, [commitOrder, currentMinuteOfDay, currentPrice, isDailyLossLocked, isEnded, showToast]);
+  }, [commitOrder, currentEquity, currentMinuteOfDay, currentPrice, isDailyLossLocked, isEnded, showToast]);
 
   const handleCancelOrder = useCallback(
     (id: string) => {
@@ -1046,6 +1099,8 @@ export default function App() {
             holdingSeconds={holdingSeconds}
             unrealizedPnl={unrealizedPnl}
             realizedPnl={realizedPnl}
+            initialCapital={initialCapital}
+            currentEquity={currentEquity}
             pendingOrders={pendingOrders}
             executions={executions}
             onCancelOrder={handleCancelOrder}
@@ -1085,6 +1140,10 @@ export default function App() {
             setDiscipline((d) => ({ ...d, maxDailyLoss: val }))
           }
           isDailyLossLocked={isDailyLossLocked}
+          initialCapital={initialCapital}
+          onChangeInitialCapital={handleChangeInitialCapital}
+          currentEquity={currentEquity}
+          availableBuyingPower={availableBuyingPower}
           isEnded={isEnded}
           mobileActive={mobileTab === 'order'}
         />
@@ -1137,6 +1196,7 @@ export default function App() {
         isEnded={isEnded}
         stats={sessionStats}
         intradayMaxDd={intradayMaxDd}
+        initialCapital={initialCapital}
         executions={executions}
         onReplaySameDay={() => initDaySession(days, selectedDayIdx, blindMode)}
         onNextRandomDay={handleStartRandomBlind}

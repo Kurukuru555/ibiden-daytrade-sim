@@ -36,6 +36,10 @@ interface OrderBoardPanelProps {
   discipline: DisciplineSettings;
   onChangeMaxDailyLoss: (val: number) => void;
   isDailyLossLocked: boolean;
+  initialCapital: number;
+  onChangeInitialCapital: (val: number) => void;
+  currentEquity: number;
+  availableBuyingPower: number;
   isEnded: boolean;
   mobileActive?: boolean;
 }
@@ -66,12 +70,17 @@ export const OrderBoardPanel: React.FC<OrderBoardPanelProps> = ({
   discipline,
   onChangeMaxDailyLoss,
   isDailyLossLocked,
+  initialCapital,
+  onChangeInitialCapital,
+  currentEquity,
+  availableBuyingPower,
   isEnded,
   mobileActive = false,
 }) => {
   // String inputs so mobile/PC users can backspace freely and commit on blur
   const [limitPriceText, setLimitPriceText] = useState(String(limitPrice || ''));
   const [maxLossText, setMaxLossText] = useState(String(discipline.maxDailyLoss));
+  const [capitalText, setCapitalText] = useState(String(Math.round(initialCapital / 10000)));
 
   useEffect(() => {
     setLimitPriceText(limitPrice > 0 ? String(limitPrice) : '');
@@ -80,6 +89,10 @@ export const OrderBoardPanel: React.FC<OrderBoardPanelProps> = ({
   useEffect(() => {
     setMaxLossText(String(discipline.maxDailyLoss));
   }, [discipline.maxDailyLoss]);
+
+  useEffect(() => {
+    setCapitalText(String(Math.round(initialCapital / 10000)));
+  }, [initialCapital]);
 
   const refPrice = prevClose ?? openPrice;
   const diff = currentPrice - refPrice;
@@ -155,6 +168,17 @@ export const OrderBoardPanel: React.FC<OrderBoardPanelProps> = ({
       setMaxLossText(String(discipline.maxDailyLoss));
     }
   };
+
+  const commitCapitalText = () => {
+    const parsedMan = Math.round(Number(capitalText));
+    if (Number.isFinite(parsedMan) && parsedMan >= 10) {
+      onChangeInitialCapital(parsedMan * 10000);
+    } else {
+      setCapitalText(String(Math.round(initialCapital / 10000)));
+    }
+  };
+
+  const returnPct = initialCapital > 0 ? ((currentEquity - initialCapital) / initialCapital) * 100 : 0;
 
   return (
     <aside className={`right-column ${mobileActive ? 'mobile-show-order' : ''}`}>
@@ -430,6 +454,42 @@ export const OrderBoardPanel: React.FC<OrderBoardPanelProps> = ({
           >
             <Trash2 size={12} /> 全注文取消 ({pendingOrders.length})
           </button>
+        </div>
+
+        {/* Capital & Margin Buying Power Box */}
+        <div className="discipline-box">
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+            <span style={{ fontWeight: 600 }}>初期資金</span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 3 }}>
+              <input
+                type="text"
+                inputMode="numeric"
+                value={capitalText}
+                onChange={(e) => setCapitalText(e.target.value.replace(/[^0-9]/g, ''))}
+                onBlur={commitCapitalText}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') commitCapitalText();
+                }}
+                className="tabular mobile-num-input"
+                style={{ width: 58, padding: '2px 4px', textAlign: 'right', fontSize: 11 }}
+              />
+              <span>万円</span>
+            </div>
+          </div>
+          <div
+            className="tabular"
+            style={{ display: 'flex', justifyContent: 'space-between', marginTop: 4, fontSize: 10 }}
+          >
+            <span>
+              資産:{' '}
+              <strong style={{ color: '#e6edf7' }}>{formatYen(currentEquity)}</strong>{' '}
+              <span className={returnPct > 0 ? 'txt-profit' : returnPct < 0 ? 'txt-loss' : 'txt-muted'}>
+                ({returnPct >= 0 ? '+' : ''}
+                {returnPct.toFixed(2)}%)
+              </span>
+            </span>
+            <span>余力: {Math.floor(availableBuyingPower / 10000).toLocaleString()}万</span>
+          </div>
         </div>
 
         {/* Discipline Guard & Daily Loss Limit */}

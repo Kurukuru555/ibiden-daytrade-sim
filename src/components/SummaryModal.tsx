@@ -11,6 +11,7 @@ interface SummaryModalProps {
   isEnded: boolean;
   stats: SessionStats;
   intradayMaxDd: number;
+  initialCapital: number;
   executions: ExecutionRecord[];
   onReplaySameDay: () => void;
   onNextRandomDay: () => void;
@@ -24,6 +25,7 @@ export const SummaryModal: React.FC<SummaryModalProps> = ({
   isEnded,
   stats,
   intradayMaxDd,
+  initialCapital,
   executions,
   onReplaySameDay,
   onNextRandomDay,
@@ -32,6 +34,8 @@ export const SummaryModal: React.FC<SummaryModalProps> = ({
 
   const maskedDate = blindMode && !isEnded ? '非公開(練習中)' : dateLabel;
   const displayMaxDd = Math.max(stats.maxDrawdown, intradayMaxDd);
+  const finalCapital = initialCapital + stats.totalPnl;
+  const returnPct = initialCapital > 0 ? (stats.totalPnl / initialCapital) * 100 : 0;
 
   const pfLabel =
     stats.profitFactor === null
@@ -57,6 +61,21 @@ export const SummaryModal: React.FC<SummaryModalProps> = ({
 
         <div className="modal-body">
           <div className="stats-grid tabular">
+            <div className="stat-box">
+              <div className="stat-label">
+                最終資産 (初期 {Math.round(initialCapital / 10000).toLocaleString()}万)
+              </div>
+              <div className="stat-value">
+                {formatYen(finalCapital)}{' '}
+                <span
+                  style={{ fontSize: 11 }}
+                  className={returnPct > 0 ? 'txt-profit' : returnPct < 0 ? 'txt-loss' : 'txt-muted'}
+                >
+                  ({returnPct >= 0 ? '+' : ''}
+                  {returnPct.toFixed(2)}%)
+                </span>
+              </div>
+            </div>
             <div className="stat-box">
               <div className="stat-label">確定純損益</div>
               <div
@@ -168,7 +187,7 @@ export const SummaryModal: React.FC<SummaryModalProps> = ({
         </div>
 
         <div className="modal-footer">
-          <button onClick={() => exportExecutionsToCsv(maskedDate, executions, stats)}>
+          <button onClick={() => exportExecutionsToCsv(maskedDate, executions, stats, initialCapital)}>
             <Download size={13} /> CSVエクスポート
           </button>
           <button

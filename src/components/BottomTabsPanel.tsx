@@ -9,6 +9,8 @@ interface BottomTabsPanelProps {
   holdingSeconds: number;
   unrealizedPnl: number;
   realizedPnl: number;
+  initialCapital: number;
+  currentEquity: number;
   pendingOrders: PendingOrder[];
   executions: ExecutionRecord[];
   onCancelOrder: (id: string) => void;
@@ -34,6 +36,8 @@ export const BottomTabsPanel: React.FC<BottomTabsPanelProps> = ({
   holdingSeconds,
   unrealizedPnl,
   realizedPnl,
+  initialCapital,
+  currentEquity,
   pendingOrders,
   executions,
   onCancelOrder,
@@ -71,21 +75,22 @@ export const BottomTabsPanel: React.FC<BottomTabsPanelProps> = ({
 
         <div className="pnl-strip tabular">
           <span>
-            確定損益:{' '}
+            総資産:{' '}
+            <strong style={{ color: '#e6edf7' }}>{formatYen(currentEquity)}</strong>{' '}
+            <span className={totalPnl > 0 ? 'txt-profit' : totalPnl < 0 ? 'txt-loss' : 'txt-muted'}>
+              ({initialCapital > 0 ? `${totalPnl >= 0 ? '+' : ''}${((totalPnl / initialCapital) * 100).toFixed(2)}%` : '0.00%'})
+            </span>
+          </span>
+          <span>
+            確定:{' '}
             <strong className={realizedPnl > 0 ? 'txt-profit' : realizedPnl < 0 ? 'txt-loss' : ''}>
               {formatYen(realizedPnl, true)}
             </strong>
           </span>
           <span>
-            含み損益:{' '}
+            含み:{' '}
             <strong className={unrealizedPnl > 0 ? 'txt-profit' : unrealizedPnl < 0 ? 'txt-loss' : ''}>
               {formatYen(unrealizedPnl, true)}
-            </strong>
-          </span>
-          <span>
-            合計:{' '}
-            <strong className={totalPnl > 0 ? 'txt-profit' : totalPnl < 0 ? 'txt-loss' : ''}>
-              {formatYen(totalPnl, true)}
             </strong>
           </span>
         </div>

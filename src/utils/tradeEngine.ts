@@ -379,7 +379,8 @@ export function formatYen(value: number, showSign = false): string {
 export function exportExecutionsToCsv(
   dateLabel: string,
   executions: ExecutionRecord[],
-  stats: SessionStats
+  stats: SessionStats,
+  initialCapital?: number
 ): void {
   const header = ['日時', '売買', '区分', '注文種別', '約定単価', '株数', '確定損益(円)', '保有時間(秒)', '備考'];
   const rows = executions.map((e) => [
@@ -396,6 +397,13 @@ export function exportExecutionsToCsv(
 
   rows.push([]);
   rows.push(['--- サマリー ---', '値']);
+  if (initialCapital && initialCapital > 0) {
+    const finalCapital = initialCapital + stats.totalPnl;
+    const retPct = ((stats.totalPnl / initialCapital) * 100).toFixed(2);
+    rows.push(['初期資金(円)', initialCapital]);
+    rows.push(['最終資産(円)', finalCapital]);
+    rows.push(['資金増減率(%)', `${retPct}%`]);
+  }
   rows.push(['確定純損益(円)', stats.totalPnl]);
   rows.push(['決済トレード数', stats.tradeCount]);
   rows.push(['勝敗(勝/敗/分)', `${stats.winCount}勝 ${stats.lossCount}敗 ${stats.evenCount}分`]);
