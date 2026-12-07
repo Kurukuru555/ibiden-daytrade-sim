@@ -948,9 +948,18 @@ input:focus {
 
   .mobile-meta-block {
     display: flex;
-    align-items: center;
-    gap: 10px;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 2px;
     font-size: 11px;
+  }
+
+  .mobile-equity-row,
+  .mobile-pos-row {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    line-height: 1.2;
   }
 
   /* Workspace becomes single-pane tab switcher */

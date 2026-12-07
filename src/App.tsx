@@ -1000,8 +1000,19 @@ export default function App() {
         </div>
 
         <div className="mobile-meta-block tabular">
+          <div className="mobile-equity-row">
+            <span style={{ color: '#e6edf7', fontWeight: 700, fontSize: 12 }}>
+              {formatYen(currentEquity)}
+            </span>
+            <span
+              style={{ fontWeight: 700, fontSize: 11 }}
+              className={totalDayPnl > 0 ? 'txt-profit' : totalDayPnl < 0 ? 'txt-loss' : 'txt-muted'}
+            >
+              ({formatYen(totalDayPnl, true)})
+            </span>
+          </div>
           {hasPosition && (
-            <>
+            <div className="mobile-pos-row">
               <span className={`badge ${position!.side === 'LONG' ? 'long' : 'short'}`}>
                 {position!.side === 'LONG' ? '買' : '売'}
                 {position!.quantity}
@@ -1014,14 +1025,8 @@ export default function App() {
                 {formatDuration(holdingSeconds)}
                 {isOver8Min ? '⚠' : ''}
               </span>
-            </>
+            </div>
           )}
-          <span
-            style={{ fontWeight: 700 }}
-            className={totalDayPnl > 0 ? 'txt-profit' : totalDayPnl < 0 ? 'txt-loss' : ''}
-          >
-            {formatYen(totalDayPnl, true)}
-          </span>
         </div>
       </div>
 
