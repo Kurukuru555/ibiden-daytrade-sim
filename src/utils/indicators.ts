@@ -5,11 +5,19 @@ export interface LinePoint {
   value: number;
 }
 
+export interface WhitespacePoint {
+  time: number;
+}
+
+export type OptionalLinePoint = LinePoint | WhitespacePoint;
+
 export interface HistogramPoint {
   time: number;
   value: number;
   color: string;
 }
+
+export type OptionalHistogramPoint = HistogramPoint | WhitespacePoint;
 
 export interface IndicatorBundle {
   bars: OHLCVBar[];
@@ -19,10 +27,14 @@ export interface IndicatorBundle {
   ma200: LinePoint[];
   vwap: LinePoint[];
   volume: HistogramPoint[];
-  rsi: LinePoint[];
-  macdLine: LinePoint[];
-  macdSignal: LinePoint[];
-  macdHist: HistogramPoint[];
+  rsi: OptionalLinePoint[];
+  macdLine: OptionalLinePoint[];
+  macdSignal: OptionalLinePoint[];
+  macdHist: OptionalHistogramPoint[];
+  lastRsi: number | null;
+  lastMacd: number | null;
+  lastMacdSignal: number | null;
+  lastMacdHist: number | null;
 }
 
 /**
@@ -84,39 +96,59 @@ function calcSMA(bars: OHLCVBar[], period: number, startIdx: number): LinePoint[
   return out;
 }
 
-function calcRSI(bars: OHLCVBar[], period: number, startIdx: number): LinePoint[] {
-  const out: LinePoint[] = [];
-  if (bars.length <= period) return out;
+/**
+ * Wilder RSI(14) aligned 1:1 with day bars using WhitespaceData for uncomputed bars
+ * so subchart logical indices stay strictly synchronized with the main chart.
+ */
+function calcRSIAligned(
+  bars: OHLCVBar[],
+  period: number,
+  startIdx: number
+): { series: OptionalLinePoint[]; lastValue: number | null } {
+  const values: (number | null)[] = new Array(bars.length).fill(null);
 
-  let avgGain = 0;
-  let avgLoss = 0;
+  if (bars.length > period) {
+    let avgGain = 0;
+    let avgLoss = 0;
+    for (let i = 1; i <= period; i++) {
+      const diff = bars[i].close - bars[i - 1].close;
+      if (diff >= 0) avgGain += diff;
+      else avgLoss += -diff;
+    }
+    avgGain /= period;
+    avgLoss /= period;
 
-  for (let i = 1; i <= period; i++) {
-    const diff = bars[i].close - bars[i - 1].close;
-    if (diff >= 0) avgGain += diff;
-    else avgLoss += -diff;
+    const toRsi = (ag: number, al: number): number => {
+      if (ag === 0 && al === 0) return 50;
+      if (al === 0) return 100;
+      return Number((100 - 100 / (1 + ag / al)).toFixed(2));
+    };
+
+    values[period] = toRsi(avgGain, avgLoss);
+
+    for (let i = period + 1; i < bars.length; i++) {
+      const diff = bars[i].close - bars[i - 1].close;
+      const gain = diff > 0 ? diff : 0;
+      const loss = diff < 0 ? -diff : 0;
+      avgGain = (avgGain * (period - 1) + gain) / period;
+      avgLoss = (avgLoss * (period - 1) + loss) / period;
+      values[i] = toRsi(avgGain, avgLoss);
+    }
   }
-  avgGain /= period;
-  avgLoss /= period;
 
-  const pushRsi = (idx: number, ag: number, al: number) => {
-    if (idx < startIdx) return;
-    const rsi = al === 0 ? 100 : 100 - 100 / (1 + ag / al);
-    out.push({ time: bars[idx].timestampSec, value: Number(rsi.toFixed(2)) });
-  };
-
-  pushRsi(period, avgGain, avgLoss);
-
-  for (let i = period + 1; i < bars.length; i++) {
-    const diff = bars[i].close - bars[i - 1].close;
-    const gain = diff > 0 ? diff : 0;
-    const loss = diff < 0 ? -diff : 0;
-    avgGain = (avgGain * (period - 1) + gain) / period;
-    avgLoss = (avgLoss * (period - 1) + loss) / period;
-    pushRsi(i, avgGain, avgLoss);
+  const series: OptionalLinePoint[] = [];
+  let lastValue: number | null = null;
+  for (let i = startIdx; i < bars.length; i++) {
+    const v = values[i];
+    if (v !== null) {
+      series.push({ time: bars[i].timestampSec, value: v });
+      lastValue = v;
+    } else {
+      series.push({ time: bars[i].timestampSec });
+    }
   }
 
-  return out;
+  return { series, lastValue };
 }
 
 function calcEMAValues(values: number[], period: number): (number | null)[] {
@@ -134,13 +166,24 @@ function calcEMAValues(values: number[], period: number): (number | null)[] {
   return out;
 }
 
-function calcMACD(
+/**
+ * MACD(12, 26, 9) aligned 1:1 with day bars using WhitespaceData,
+ * and Japanese market color convention (positive = red, negative = blue).
+ */
+function calcMACDAligned(
   bars: OHLCVBar[],
   fast: number,
   slow: number,
   signalPeriod: number,
   startIdx: number
-): { macdLine: LinePoint[]; macdSignal: LinePoint[]; macdHist: HistogramPoint[] } {
+): {
+  macdLine: OptionalLinePoint[];
+  macdSignal: OptionalLinePoint[];
+  macdHist: OptionalHistogramPoint[];
+  lastMacd: number | null;
+  lastMacdSignal: number | null;
+  lastMacdHist: number | null;
+} {
   const closes = bars.map((b) => b.close);
   const emaFast = calcEMAValues(closes, fast);
   const emaSlow = calcEMAValues(closes, slow);
@@ -149,35 +192,82 @@ function calcMACD(
     emaFast[i] !== null && emaSlow[i] !== null ? emaFast[i]! - emaSlow[i]! : null
   );
 
-  // Build dense array of valid macd values for signal EMA
+  const signalFull: (number | null)[] = new Array(bars.length).fill(null);
   const validStart = macdRaw.findIndex((v) => v !== null);
-  const macdLine: LinePoint[] = [];
-  const macdSignal: LinePoint[] = [];
-  const macdHist: HistogramPoint[] = [];
-
-  if (validStart === -1) return { macdLine, macdSignal, macdHist };
-
-  const denseMacd = macdRaw.slice(validStart) as number[];
-  const signalDense = calcEMAValues(denseMacd, signalPeriod);
-
-  for (let i = validStart; i < bars.length; i++) {
-    const m = macdRaw[i]!;
-    const s = signalDense[i - validStart];
-    if (i >= startIdx) {
-      macdLine.push({ time: bars[i].timestampSec, value: Number(m.toFixed(2)) });
-      if (s !== null) {
-        const h = m - s;
-        macdSignal.push({ time: bars[i].timestampSec, value: Number(s.toFixed(2)) });
-        macdHist.push({
-          time: bars[i].timestampSec,
-          value: Number(h.toFixed(2)),
-          color: h >= 0 ? 'rgba(38, 166, 154, 0.75)' : 'rgba(239, 83, 80, 0.75)',
-        });
-      }
+  if (validStart !== -1) {
+    const denseMacd = macdRaw.slice(validStart) as number[];
+    const signalDense = calcEMAValues(denseMacd, signalPeriod);
+    for (let i = validStart; i < bars.length; i++) {
+      signalFull[i] = signalDense[i - validStart];
     }
   }
 
-  return { macdLine, macdSignal, macdHist };
+  const macdLine: OptionalLinePoint[] = [];
+  const macdSignal: OptionalLinePoint[] = [];
+  const macdHist: OptionalHistogramPoint[] = [];
+  let lastMacd: number | null = null;
+  let lastMacdSignal: number | null = null;
+  let lastMacdHist: number | null = null;
+
+  for (let i = startIdx; i < bars.length; i++) {
+    const t = bars[i].timestampSec;
+    const m = macdRaw[i];
+    const s = signalFull[i];
+
+    if (m !== null) {
+      const mVal = Number(m.toFixed(2));
+      macdLine.push({ time: t, value: mVal });
+      lastMacd = mVal;
+    } else {
+      macdLine.push({ time: t });
+    }
+
+    if (m !== null && s !== null) {
+      const sVal = Number(s.toFixed(2));
+      const hVal = Number((m - s).toFixed(2));
+      macdSignal.push({ time: t, value: sVal });
+      macdHist.push({
+        time: t,
+        value: hVal,
+        color: hVal >= 0 ? 'rgba(239, 83, 80, 0.75)' : 'rgba(59, 130, 246, 0.75)',
+      });
+      lastMacdSignal = sVal;
+      lastMacdHist = hVal;
+    } else {
+      macdSignal.push({ time: t });
+      macdHist.push({ time: t });
+    }
+  }
+
+  return { macdLine, macdSignal, macdHist, lastMacd, lastMacdSignal, lastMacdHist };
+}
+
+/**
+ * Compute intraday VWAP always from 1-minute bars so 1m/3m/5m share the exact same VWAP value,
+ * then map to the active timeframe's bucket timestamps.
+ */
+function calcIntradayVwapMapped(dayBars1m: OHLCVBar[], timeframe: Timeframe): LinePoint[] {
+  if (dayBars1m.length === 0) return [];
+  const stepMin = timeframe === '1m' ? 1 : timeframe === '3m' ? 3 : 5;
+  const map = new Map<number, number>();
+
+  let cumPV = 0;
+  let cumVol = 0;
+
+  for (const b of dayBars1m) {
+    const typical = (b.high + b.low + b.close) / 3;
+    cumPV += typical * b.volume;
+    cumVol += b.volume;
+    const val = Number((cumVol > 0 ? cumPV / cumVol : typical).toFixed(2));
+
+    const bucketMin = Math.floor(b.minuteOfDay / stepMin) * stepMin;
+    const bucketTs = b.timestampSec - (b.minuteOfDay - bucketMin) * 60;
+    map.set(bucketTs, val);
+  }
+
+  return Array.from(map.entries())
+    .sort((a, b) => a[0] - b[0])
+    .map(([time, value]) => ({ time, value }));
 }
 
 /**
@@ -197,22 +287,18 @@ export function computeIndicators(
   const ma25 = calcSMA(combined, 25, startIdx);
   const ma75 = calcSMA(combined, 75, startIdx);
   const ma200 = calcSMA(combined, 200, startIdx);
-  const rsi = calcRSI(combined, 14, startIdx);
-  const { macdLine, macdSignal, macdHist } = calcMACD(combined, 12, 26, 9, startIdx);
 
-  // Intraday VWAP (resets at day open)
-  const vwap: LinePoint[] = [];
-  let cumPV = 0;
-  let cumVol = 0;
-  for (const b of dayAgg) {
-    const typical = (b.high + b.low + b.close) / 3;
-    cumPV += typical * b.volume;
-    cumVol += b.volume;
-    const val = cumVol > 0 ? cumPV / cumVol : typical;
-    vwap.push({ time: b.timestampSec, value: Number(val.toFixed(2)) });
-  }
+  const { series: rsi, lastValue: lastRsi } = calcRSIAligned(combined, 14, startIdx);
+  const { macdLine, macdSignal, macdHist, lastMacd, lastMacdSignal, lastMacdHist } = calcMACDAligned(
+    combined,
+    12,
+    26,
+    9,
+    startIdx
+  );
 
-  // Volume histogram
+  const vwap = calcIntradayVwapMapped(dayBars1m, timeframe);
+
   const volume: HistogramPoint[] = dayAgg.map((b) => ({
     time: b.timestampSec,
     value: b.volume,
@@ -231,5 +317,9 @@ export function computeIndicators(
     macdLine,
     macdSignal,
     macdHist,
+    lastRsi,
+    lastMacd,
+    lastMacdSignal,
+    lastMacdHist,
   };
 }

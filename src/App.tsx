@@ -25,8 +25,8 @@ import {
 import {
   groupBarsByDay,
   isForceCloseMinute,
-  parseCsvToBars,
-  parseGasJsonToBars,
+  parseCsvToBarsWithMeta,
+  parseGasJsonToBarsWithMeta,
 } from './utils/csvParser';
 import { computeIndicators } from './utils/indicators';
 import {
@@ -43,6 +43,7 @@ import {
   formatDuration,
   formatYen,
   isAdverseNanpin,
+  isOppositeDirection,
   isReducingOrder,
   nextId,
 } from './utils/tradeEngine';
@@ -52,7 +53,10 @@ interface PendingNanpinRequest {
   orderType: OrderType;
   quantity: number;
   price: number;
+  wasPlaying: boolean;
 }
+
+const SPEEDS: PlaybackSpeed[] = [1, 2, 5, 10, 30];
 
 export default function App() {
   // Dataset state
@@ -93,6 +97,8 @@ export default function App() {
   const [executions, setExecutions] = useState<ExecutionRecord[]>([]);
   const [closedTrades, setClosedTrades] = useState<ClosedTrade[]>([]);
   const [realizedPnl, setRealizedPnl] = useState(0);
+  const [intradayMaxDd, setIntradayMaxDd] = useState(0);
+  const equityPeakRef = useRef(0);
 
   // Order input state
   const [orderType, setOrderType] = useState<OrderType>('MARKET');
@@ -125,6 +131,7 @@ export default function App() {
   const pendingOrdersRef = useRef<PendingOrder[]>(pendingOrders);
   const realizedPnlRef = useRef<number>(realizedPnl);
   const disciplineRef = useRef<DisciplineSettings>(discipline);
+  const prevPriceRef = useRef<number>(0);
 
   useEffect(() => {
     positionRef.current = position;
@@ -148,16 +155,22 @@ export default function App() {
     setStepIndex(0);
     setIsPlaying(false);
     setIsEnded(false);
+    positionRef.current = null;
+    pendingOrdersRef.current = [];
+    realizedPnlRef.current = 0;
+    equityPeakRef.current = 0;
     setPosition(null);
     setPendingOrders([]);
     setExecutions([]);
     setClosedTrades([]);
     setRealizedPnl(0);
+    setIntradayMaxDd(0);
     setSummaryOpen(false);
     setNanpinReq(null);
     if (!keepBlind) setBlindMode(false);
     if (targetDay && targetDay.bars.length > 0) {
       setLimitPrice(targetDay.bars[0].open);
+      prevPriceRef.current = targetDay.bars[0].open;
     }
     setResetSignal((s) => s + 1);
   }, []);
@@ -168,7 +181,7 @@ export default function App() {
       const res = await fetch('./data/ibiden_4062_1m.csv');
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const text = await res.text();
-      const bars = parseCsvToBars(text);
+      const { bars } = parseCsvToBarsWithMeta(text);
       const grouped = groupBarsByDay(bars);
       if (grouped.length === 0) throw new Error('有効な営業日データが見つかりませんでした。');
       setDays(grouped);
@@ -185,15 +198,17 @@ export default function App() {
 
   const handleImportCsvText = useCallback(
     (csvText: string, sourceLabel: string) => {
-      const bars = parseCsvToBars(csvText);
+      const { bars, skippedRows } = parseCsvToBarsWithMeta(csvText);
       const grouped = groupBarsByDay(bars);
       if (grouped.length === 0) {
         throw new Error('有効な1分足データが見つかりませんでした。');
       }
+      setLoadError(null);
       setDays(grouped);
       setDataSourceLabel(sourceLabel);
       initDaySession(grouped, 0);
-      showToast(`${grouped.length}営業日・${bars.length.toLocaleString()}本の1分足を読込ました`);
+      const skipNote = skippedRows > 0 ? `（異常行 ${skippedRows}件スキップ）` : '';
+      showToast(`${grouped.length}営業日・${bars.length.toLocaleString()}本の1分足を読込ました${skipNote}`);
     },
     [initDaySession, showToast]
   );
@@ -202,29 +217,38 @@ export default function App() {
     async (url: string) => {
       const res = await fetch(url);
       if (!res.ok) throw new Error(`GAS取得エラー: HTTP ${res.status}`);
+      const contentType = res.headers.get('content-type') || '';
+      if (contentType.includes('text/html')) {
+        throw new Error(
+          'JSONではなくHTMLが返されました。GAS Webアプリの公開権限が「全員」になっているか確認してください。'
+        );
+      }
       const json = await res.json();
-      const bars = parseGasJsonToBars(json);
+      const { bars, skippedRows } = parseGasJsonToBarsWithMeta(json);
       const grouped = groupBarsByDay(bars);
       if (grouped.length === 0) throw new Error('GASレスポンスに有効なデータがありません。');
+      setLoadError(null);
       setDays(grouped);
       setDataSourceLabel('GAS JSON エンドポイント');
       initDaySession(grouped, 0);
-      showToast(`GASから${grouped.length}営業日・${bars.length.toLocaleString()}本を読込ました`);
+      const skipNote = skippedRows > 0 ? `（異常行 ${skippedRows}件スキップ）` : '';
+      showToast(`GASから${grouped.length}営業日・${bars.length.toLocaleString()}本を読込ました${skipNote}`);
     },
     [initDaySession, showToast]
   );
 
-  // Current day & warmup bars (previous days' 1m bars for MA warmup)
+  // Current day & warmup bars (scaled by timeframe so 200MA works on 3m/5m too)
   const currentDay = days[selectedDayIdx] ?? null;
 
   const warmupBars1m = useMemo(() => {
     if (selectedDayIdx <= 0 || days.length === 0) return [];
+    const maxWarmup = timeframe === '5m' ? 1200 : timeframe === '3m' ? 800 : 400;
     const prev: OHLCVBar[] = [];
-    for (let i = Math.max(0, selectedDayIdx - 2); i < selectedDayIdx; i++) {
+    for (let i = Math.max(0, selectedDayIdx - 5); i < selectedDayIdx; i++) {
       prev.push(...days[i].bars);
     }
-    return prev.slice(-400);
-  }, [days, selectedDayIdx]);
+    return prev.slice(-maxWarmup);
+  }, [days, selectedDayIdx, timeframe]);
 
   // Precompute ticks for current bar
   const currentBarTicks = useMemo<SimulatedTick[]>(() => {
@@ -239,6 +263,20 @@ export default function App() {
   const displayTime = currentTick?.displayTime ?? currentDay?.bars[0]?.time ?? '09:00:00';
   const currentTimestampSec = currentTick?.timestampSec ?? currentDay?.bars[0]?.timestampSec ?? 0;
   const currentMinuteOfDay = currentTick?.minuteOfDay ?? currentDay?.bars[0]?.minuteOfDay ?? 540;
+
+  // Remaining seconds in active timeframe candle
+  const barRemainingSec = useMemo(() => {
+    const stepMin = timeframe === '1m' ? 1 : timeframe === '3m' ? 3 : 5;
+    const secInMin = Math.min(59, Math.floor((stepIndex / TICKS_PER_BAR) * 60));
+    const minRemainder = stepMin - 1 - (currentMinuteOfDay % stepMin);
+    return Math.max(0, minRemainder * 60 + (60 - secInMin));
+  }, [timeframe, stepIndex, currentMinuteOfDay]);
+
+  // Track uptick direction for realistic 1-yen spread DOM
+  const isUptick = currentPrice >= prevPriceRef.current;
+  useEffect(() => {
+    if (currentPrice > 0) prevPriceRef.current = currentPrice;
+  }, [currentPrice]);
 
   // Build visible 1m bars up to current forming bar
   const visibleBars1m = useMemo<OHLCVBar[]>(() => {
@@ -263,9 +301,10 @@ export default function App() {
     return generateSimulatedOrderBook(
       currentPrice,
       barVol,
-      currentTimestampSec + stepIndex * 31
+      barIndex * TICKS_PER_BAR + stepIndex,
+      isUptick
     );
-  }, [currentPrice, currentDay, barIndex, currentTimestampSec, stepIndex]);
+  }, [currentPrice, currentDay, barIndex, stepIndex, isUptick]);
 
   // Derived PnL, holding time, discipline lock
   const unrealizedPnl = useMemo(
@@ -277,14 +316,27 @@ export default function App() {
     [position, currentTimestampSec, currentMinuteOfDay]
   );
   const totalDayPnl = realizedPnl + unrealizedPnl;
+
+  // Update intraday max drawdown (including open unrealized drawdown)
+  useEffect(() => {
+    if (totalDayPnl > equityPeakRef.current) {
+      equityPeakRef.current = totalDayPnl;
+    }
+    const dd = equityPeakRef.current - totalDayPnl;
+    if (dd > intradayMaxDd) {
+      setIntradayMaxDd(dd);
+    }
+  }, [totalDayPnl, intradayMaxDd]);
+
   const isDailyLossLocked =
-    discipline.enabled && (totalDayPnl <= discipline.maxDailyLoss || realizedPnl <= discipline.maxDailyLoss);
+    discipline.enabled &&
+    (totalDayPnl <= discipline.maxDailyLoss || realizedPnl <= discipline.maxDailyLoss);
 
   const sessionStats = useMemo(() => computeSessionStats(closedTrades), [closedTrades]);
 
   // Process a single simulated tick for order fills & force-close
   const processTickExecutions = useCallback(
-    (tick: SimulatedTick, isLastBarOfDay: boolean) => {
+    (tick: SimulatedTick, isLastBarOfDay: boolean): boolean => {
       // 1. Check pending LIMIT / STOP orders
       const orders = pendingOrdersRef.current;
       if (orders.length > 0) {
@@ -296,22 +348,29 @@ export default function App() {
           const newClosed: ClosedTrade[] = [];
 
           for (const { order, fillPrice } of triggered) {
-            const reducing = isReducingOrder(pos, order.side, order.quantity);
             const curUnrealized = calcUnrealizedPnl(pos, fillPrice);
             const locked =
               disciplineRef.current.enabled &&
               (rPnl + curUnrealized <= disciplineRef.current.maxDailyLoss ||
                 rPnl <= disciplineRef.current.maxDailyLoss);
 
-            if (locked && !reducing) {
-              showToast('日次損失上限ロック中のため新規指値/逆指値を失効しました');
-              continue;
+            let execQty = order.quantity;
+            if (locked) {
+              if (pos && isOppositeDirection(pos, order.side)) {
+                // Clamp to open position quantity so stop-loss/take-profit still closes safely without flipping
+                execQty = Math.min(order.quantity, pos.quantity);
+              } else {
+                showToast('日次損失上限ロック中のため新規指値/逆指値を失効しました');
+                continue;
+              }
             }
+
+            if (execQty <= 0) continue;
 
             const res = applyFill({
               position: pos,
               side: order.side,
-              quantity: order.quantity,
+              quantity: execQty,
               price: fillPrice,
               orderType: order.orderType,
               displayTime: tick.displayTime,
@@ -344,12 +403,11 @@ export default function App() {
         }
       }
 
-      // 2. Force close at 15:25+ or final tick of the last bar
-      const shouldForceClose =
-        isForceCloseMinute(tick.minuteOfDay) ||
-        (isLastBarOfDay && tick.stepIndex === tick.totalSteps - 1);
+      // 2. Force close & end session at 15:25+ or final tick of last bar
+      const hitForceMinute = isForceCloseMinute(tick.minuteOfDay);
+      const hitFinalTick = isLastBarOfDay && tick.stepIndex === tick.totalSteps - 1;
 
-      if (shouldForceClose) {
+      if (hitForceMinute || hitFinalTick) {
         const pos = positionRef.current;
         if (pos && pos.quantity > 0) {
           const closeSide: Side = pos.side === 'LONG' ? 'SELL' : 'BUY';
@@ -362,7 +420,7 @@ export default function App() {
             displayTime: tick.displayTime,
             timestampSec: tick.timestampSec,
             minuteOfDay: tick.minuteOfDay,
-            note: '大引け強制決済',
+            note: hitForceMinute ? '15:25強制引け決済' : '最終足強制決済',
           });
           positionRef.current = res.nextPosition;
           realizedPnlRef.current += res.realizedDelta;
@@ -370,19 +428,26 @@ export default function App() {
           setRealizedPnl(realizedPnlRef.current);
           setExecutions((prev) => [...prev, ...res.executions]);
           setClosedTrades((prev) => [...prev, ...res.closedTrades]);
-          showToast(`15:25/大引け 強制決済実行 @${tick.price.toLocaleString()}円`);
+          showToast(
+            `${hitForceMinute ? '15:25大引け' : 'データ最終足'} 強制決済実行 @${tick.price.toLocaleString()}円`
+          );
         }
 
         if (pendingOrdersRef.current.length > 0) {
           pendingOrdersRef.current = [];
           setPendingOrders([]);
         }
+        return true; // session ended
       }
+
+      return false;
     },
     [showToast]
   );
 
-  // Advance by 1 simulated tick
+  // Keep latest advanceTick in ref so setInterval doesn't tear down & rebuild every tick
+  const advanceTickRef = useRef<() => void>(() => {});
+
   const advanceTick = useCallback(() => {
     if (!currentDay || isEnded) return;
     const totalBars = currentDay.bars.length;
@@ -394,8 +459,8 @@ export default function App() {
       setStepIndex(nextStep);
       if (tick) {
         const isLastBar = barIndex >= totalBars - 1;
-        processTickExecutions(tick, isLastBar);
-        if (isLastBar && nextStep === TICKS_PER_BAR - 1) {
+        const ended = processTickExecutions(tick, isLastBar);
+        if (ended) {
           setIsPlaying(false);
           setIsEnded(true);
           setSummaryOpen(true);
@@ -404,7 +469,6 @@ export default function App() {
       return;
     }
 
-    // Move to next 1-minute bar
     const nextBarIdx = barIndex + 1;
     if (nextBarIdx >= totalBars) {
       setIsPlaying(false);
@@ -416,7 +480,6 @@ export default function App() {
     const prevBar = currentDay.bars[barIndex];
     const nextBar = currentDay.bars[nextBarIdx];
 
-    // Notify on lunch break skip or closing auction gap
     if (prevBar.minuteOfDay <= 11 * 60 + 30 && nextBar.minuteOfDay >= 12 * 60 + 30) {
       showToast('昼休みギャップ (11:30→12:30) をスキップして後場開始');
     } else if (prevBar.minuteOfDay <= 15 * 60 + 24 && nextBar.minuteOfDay >= 15 * 60 + 25) {
@@ -428,9 +491,8 @@ export default function App() {
     setStepIndex(0);
     if (nextTicks[0]) {
       const isLastBar = nextBarIdx >= totalBars - 1;
-      processTickExecutions(nextTicks[0], isLastBar);
-      if (isForceCloseMinute(nextBar.minuteOfDay) && isLastBar) {
-        // Fast-forward final bar close
+      const ended = processTickExecutions(nextTicks[0], isLastBar);
+      if (ended) {
         setStepIndex(TICKS_PER_BAR - 1);
         setIsPlaying(false);
         setIsEnded(true);
@@ -439,15 +501,25 @@ export default function App() {
     }
   }, [barIndex, currentBarTicks, currentDay, isEnded, processTickExecutions, showToast, stepIndex]);
 
+  useEffect(() => {
+    advanceTickRef.current = advanceTick;
+  }, [advanceTick]);
+
   // Step forward by 1 full 1-minute bar
   const handleStepBar = useCallback(() => {
     if (!currentDay || isEnded) return;
     const totalBars = currentDay.bars.length;
     const isLastBar = barIndex >= totalBars - 1;
 
-    // Evaluate remaining ticks in current bar so limit/stop orders don't get skipped
     for (let s = stepIndex + 1; s < currentBarTicks.length; s++) {
-      processTickExecutions(currentBarTicks[s], isLastBar);
+      const ended = processTickExecutions(currentBarTicks[s], isLastBar);
+      if (ended) {
+        setStepIndex(TICKS_PER_BAR - 1);
+        setIsPlaying(false);
+        setIsEnded(true);
+        setSummaryOpen(true);
+        return;
+      }
     }
 
     const nextBarIdx = barIndex + 1;
@@ -463,6 +535,8 @@ export default function App() {
     const nextBar = currentDay.bars[nextBarIdx];
     if (prevBar.minuteOfDay <= 11 * 60 + 30 && nextBar.minuteOfDay >= 12 * 60 + 30) {
       showToast('昼休みギャップ (11:30→12:30) をスキップして後場開始');
+    } else if (prevBar.minuteOfDay <= 15 * 60 + 24 && nextBar.minuteOfDay >= 15 * 60 + 25) {
+      showToast('大引け足に到達しました（未決済建玉は強制決済）');
     }
 
     const nextTicks = generateTicksForBar(nextBar, nextBarIdx, TICKS_PER_BAR);
@@ -470,8 +544,8 @@ export default function App() {
     setStepIndex(0);
     if (nextTicks[0]) {
       const nextIsLast = nextBarIdx >= totalBars - 1;
-      processTickExecutions(nextTicks[0], nextIsLast);
-      if (isForceCloseMinute(nextBar.minuteOfDay) && nextIsLast) {
+      const ended = processTickExecutions(nextTicks[0], nextIsLast);
+      if (ended) {
         setStepIndex(TICKS_PER_BAR - 1);
         setIsPlaying(false);
         setIsEnded(true);
@@ -480,34 +554,19 @@ export default function App() {
     }
   }, [barIndex, currentBarTicks, currentDay, isEnded, processTickExecutions, showToast, stepIndex]);
 
-  // Replay timer effect
+  // Stable replay timer (pauses automatically while nanpin modal is open)
   useEffect(() => {
-    if (!isPlaying || isEnded || !currentDay) return;
+    if (!isPlaying || isEnded || !currentDay || nanpinReq) return;
     const intervalMs = Math.max(55, Math.round(60000 / TICKS_PER_BAR / speed));
     const timer = window.setInterval(() => {
-      advanceTick();
+      advanceTickRef.current();
     }, intervalMs);
     return () => window.clearInterval(timer);
-  }, [isPlaying, isEnded, currentDay, speed, advanceTick]);
-
-  // Keyboard shortcut: Space to toggle Play/Pause
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement)?.tagName;
-      if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
-      if (importOpen || summaryOpen || nanpinReq) return;
-      if (e.code === 'Space') {
-        e.preventDefault();
-        if (!isEnded) setIsPlaying((p) => !p);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [importOpen, summaryOpen, nanpinReq, isEnded]);
+  }, [isPlaying, isEnded, currentDay, speed, nanpinReq]);
 
   // Execute an order (after passing or confirming discipline checks)
   const commitOrder = useCallback(
-    (side: Side, type: OrderType, qty: number, price: number) => {
+    (side: Side, type: OrderType, qty: number, price: number, note?: string) => {
       if (qty <= 0 || qty % 100 !== 0) {
         showToast('株数は100株単位で指定してください');
         return;
@@ -523,6 +582,7 @@ export default function App() {
           displayTime,
           timestampSec: currentTimestampSec,
           minuteOfDay: currentMinuteOfDay,
+          note,
         });
         positionRef.current = res.nextPosition;
         realizedPnlRef.current += res.realizedDelta;
@@ -549,6 +609,36 @@ export default function App() {
           createdAtTime: displayTime,
           createdAtSec: currentTimestampSec,
         };
+
+        // Check immediate fill condition against current price
+        const { triggered } = checkTriggeredOrders([newOrder], currentPrice);
+        if (triggered.length > 0) {
+          const fillPrice = triggered[0].fillPrice;
+          const res = applyFill({
+            position: positionRef.current,
+            side,
+            quantity: qty,
+            price: fillPrice,
+            orderType: type,
+            displayTime,
+            timestampSec: currentTimestampSec,
+            minuteOfDay: currentMinuteOfDay,
+            note: '即時約定',
+          });
+          positionRef.current = res.nextPosition;
+          realizedPnlRef.current += res.realizedDelta;
+          setPosition(res.nextPosition);
+          setRealizedPnl(realizedPnlRef.current);
+          setExecutions((prev) => [...prev, ...res.executions]);
+          if (res.closedTrades.length > 0) {
+            setClosedTrades((prev) => [...prev, ...res.closedTrades]);
+          }
+          showToast(
+            `${type === 'STOP' ? '逆指値' : '指値'}即時約定: ${side === 'BUY' ? '買' : '売'} ${qty.toLocaleString()}株 @${fillPrice.toLocaleString()}円`
+          );
+          return;
+        }
+
         pendingOrdersRef.current = [...pendingOrdersRef.current, newOrder];
         setPendingOrders(pendingOrdersRef.current);
         showToast(
@@ -562,61 +652,92 @@ export default function App() {
   // Order submission entry point with discipline guard checks
   const handleSubmitOrder = useCallback(
     (side: Side, overrideType?: OrderType) => {
-      if (isEnded || currentPrice <= 0) return;
+      if (isEnded || isForceCloseMinute(currentMinuteOfDay) || currentPrice <= 0) return;
 
       const effectiveType = overrideType ?? orderType;
-      const reducing = isReducingOrder(position, side, quantity);
+      const curPos = positionRef.current;
+      let effectiveQty = quantity;
 
-      // 1. Daily max loss lock check (always allow closing/reducing)
-      if (isDailyLossLocked && !reducing) {
-        showToast(
-          `規律ガード: 日次損失上限 (${discipline.maxDailyLoss.toLocaleString()}円) 到達のため新規発注はロックされています`
-        );
-        return;
+      // 1. Daily max loss lock check: allow closing/reducing (clamp opposite orders to open position size)
+      if (isDailyLossLocked) {
+        if (curPos && isOppositeDirection(curPos, side)) {
+          effectiveQty = Math.min(quantity, curPos.quantity);
+          if (effectiveQty < quantity) {
+            showToast(`損失上限ロック中のため返済分 ${effectiveQty}株のみ発注します`);
+          }
+        } else {
+          showToast(
+            `規律ガード: 日次損失上限 (${discipline.maxDailyLoss.toLocaleString()}円) 到達のため新規発注はロックされています`
+          );
+          return;
+        }
       }
 
-      // 2. Adverse nanpin warning check
+      // 2. Adverse nanpin warning check (pause playback while user decides)
       if (
         discipline.enabled &&
         discipline.warnNanpin &&
-        isAdverseNanpin(position, side, currentPrice)
+        isAdverseNanpin(curPos, side, currentPrice)
       ) {
+        const wasPlaying = isPlaying;
+        if (wasPlaying) setIsPlaying(false);
         setNanpinReq({
           side,
           orderType: effectiveType,
-          quantity,
+          quantity: effectiveQty,
           price: effectiveType === 'MARKET' ? currentPrice : limitPrice,
+          wasPlaying,
         });
         return;
       }
 
-      commitOrder(side, effectiveType, quantity, limitPrice);
+      commitOrder(side, effectiveType, effectiveQty, limitPrice);
     },
     [
       commitOrder,
+      currentMinuteOfDay,
       currentPrice,
       discipline.enabled,
       discipline.maxDailyLoss,
       discipline.warnNanpin,
       isDailyLossLocked,
       isEnded,
+      isPlaying,
       limitPrice,
       orderType,
-      position,
       quantity,
       showToast,
     ]
   );
 
   const handleQuickClose = useCallback(
-    (qty: number) => {
-      if (!position || position.quantity <= 0 || isEnded) return;
-      const closeSide: Side = position.side === 'LONG' ? 'SELL' : 'BUY';
-      const closeQty = Math.min(position.quantity, qty);
+    (qty: number, cancelPending = false) => {
+      const curPos = positionRef.current;
+      if (!curPos || curPos.quantity <= 0 || isEnded) return;
+      const closeSide: Side = curPos.side === 'LONG' ? 'SELL' : 'BUY';
+      const closeQty = Math.min(curPos.quantity, qty);
       commitOrder(closeSide, 'MARKET', closeQty, currentPrice);
+
+      if (cancelPending && pendingOrdersRef.current.length > 0) {
+        const count = pendingOrdersRef.current.length;
+        pendingOrdersRef.current = [];
+        setPendingOrders([]);
+        showToast(`全決済完了（未約定注文 ${count}件も自動取消）`);
+      }
     },
-    [commitOrder, currentPrice, isEnded, position]
+    [commitOrder, currentPrice, isEnded, showToast]
   );
+
+  const handleDoten = useCallback(() => {
+    const curPos = positionRef.current;
+    if (!curPos || curPos.quantity <= 0 || isEnded || isForceCloseMinute(currentMinuteOfDay)) return;
+    if (isDailyLossLocked) {
+      showToast('日次損失上限ロック中のためドテン新規はできません');
+      return;
+    }
+    const oppositeSide: Side = curPos.side === 'LONG' ? 'SELL' : 'BUY';
+    commitOrder(oppositeSide, 'MARKET', curPos.quantity * 2, currentPrice, 'ドテン反転');
+  }, [commitOrder, currentMinuteOfDay, currentPrice, isDailyLossLocked, isEnded, showToast]);
 
   const handleCancelOrder = useCallback(
     (id: string) => {
@@ -626,6 +747,14 @@ export default function App() {
     },
     [showToast]
   );
+
+  const handleCancelAllOrders = useCallback(() => {
+    if (pendingOrdersRef.current.length === 0) return;
+    const count = pendingOrdersRef.current.length;
+    pendingOrdersRef.current = [];
+    setPendingOrders([]);
+    showToast(`未約定注文 ${count}件を一括取消しました`);
+  }, [showToast]);
 
   const handleStartRandomBlind = useCallback(() => {
     if (days.length === 0) return;
@@ -637,6 +766,56 @@ export default function App() {
     initDaySession(days, nextIdx, true);
     showToast('ランダム練習モード開始（日付を隠しています）');
   }, [days, initDaySession, selectedDayIdx, showToast]);
+
+  // Scalping keyboard shortcuts
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement)?.tagName;
+      if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+      if (importOpen || summaryOpen || nanpinReq) return;
+
+      if (e.code === 'Space') {
+        e.preventDefault();
+        if (!isEnded) setIsPlaying((p) => !p);
+      } else if (e.key === 'b' || e.key === 'B') {
+        e.preventDefault();
+        handleSubmitOrder('BUY', 'MARKET');
+      } else if (e.key === 's' || e.key === 'S') {
+        e.preventDefault();
+        handleSubmitOrder('SELL', 'MARKET');
+      } else if (e.key === 'f' || e.key === 'F') {
+        e.preventDefault();
+        if (positionRef.current) handleQuickClose(positionRef.current.quantity, true);
+      } else if (e.key === 'r' || e.key === 'R') {
+        e.preventDefault();
+        handleDoten();
+      } else if (e.key === 'c' || e.key === 'C') {
+        e.preventDefault();
+        handleCancelAllOrders();
+      } else if (e.key === '[') {
+        setSpeed((cur) => {
+          const i = SPEEDS.indexOf(cur);
+          return i > 0 ? SPEEDS[i - 1] : cur;
+        });
+      } else if (e.key === ']') {
+        setSpeed((cur) => {
+          const i = SPEEDS.indexOf(cur);
+          return i >= 0 && i < SPEEDS.length - 1 ? SPEEDS[i + 1] : cur;
+        });
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    importOpen,
+    summaryOpen,
+    nanpinReq,
+    isEnded,
+    handleSubmitOrder,
+    handleQuickClose,
+    handleDoten,
+    handleCancelAllOrders,
+  ]);
 
   // Global CSV drag & drop on window
   const handleGlobalDrop = (e: React.DragEvent) => {
@@ -653,15 +832,22 @@ export default function App() {
     }
   };
 
-  // Market session phase pill
+  // Market session phase pill (also warns when 5 bars remain before data end)
   const { phaseLabel, phaseTone } = useMemo(() => {
     if (isEnded) return { phaseLabel: '大引け終了', phaseTone: 'ended' as const };
-    if (currentMinuteOfDay >= 15 * 60 + 20)
-      return { phaseLabel: '引け間近 (15:25強制決済)', phaseTone: 'warn' as const };
+    const remainingBars = currentDay ? currentDay.bars.length - 1 - barIndex : 999;
+    if (currentMinuteOfDay >= 15 * 60 + 20 || remainingBars <= 5)
+      return { phaseLabel: '引け間近 (強制決済注意)', phaseTone: 'warn' as const };
     if (currentMinuteOfDay >= 12 * 60 + 30)
-      return { phaseLabel: isPlaying ? '後場 再生中' : '後場 一時停止', phaseTone: isPlaying ? ('live' as const) : ('idle' as const) };
-    return { phaseLabel: isPlaying ? '前場 再生中' : '前場 一時停止', phaseTone: isPlaying ? ('live' as const) : ('idle' as const) };
-  }, [currentMinuteOfDay, isEnded, isPlaying]);
+      return {
+        phaseLabel: isPlaying ? '後場 再生中' : '後場 一時停止',
+        phaseTone: isPlaying ? ('live' as const) : ('idle' as const),
+      };
+    return {
+      phaseLabel: isPlaying ? '前場 再生中' : '前場 一時停止',
+      phaseTone: isPlaying ? ('live' as const) : ('idle' as const),
+    };
+  }, [barIndex, currentDay, currentMinuteOfDay, isEnded, isPlaying]);
 
   const latestChartBar =
     indicatorBundle.bars.length > 0
@@ -671,11 +857,13 @@ export default function App() {
   const refPrice = currentDay?.prevClose ?? currentDay?.openPrice ?? currentPrice;
   const priceDiff = currentPrice - refPrice;
   const hasPosition = Boolean(position && position.quantity > 0);
+  const eightMinActive = discipline.enabled && discipline.eightMinRuleEnabled;
+  const isOver8Min = hasPosition && eightMinActive && holdingSeconds >= 480;
   const mobileTimerTone = !hasPosition
     ? ''
-    : holdingSeconds >= 480
+    : isOver8Min
     ? 'timer-danger'
-    : holdingSeconds >= 360
+    : eightMinActive && holdingSeconds >= 360
     ? 'timer-caution'
     : '';
 
@@ -684,9 +872,20 @@ export default function App() {
       <div style={{ padding: 32, color: '#fca5a5' }}>
         <h2>データ読み込みエラー</h2>
         <p style={{ marginTop: 8 }}>{loadError}</p>
-        <button style={{ marginTop: 12 }} onClick={() => setImportOpen(true)}>
-          CSVを手動で読み込む
-        </button>
+        <div style={{ marginTop: 12, display: 'flex', gap: 8 }}>
+          <button className="primary" onClick={() => setImportOpen(true)}>
+            CSV / GAS を手動で読み込む
+          </button>
+          <button onClick={() => void loadSampleCsv()}>再試行</button>
+        </div>
+        <DataImportModal
+          isOpen={importOpen}
+          onClose={() => setImportOpen(false)}
+          onImportCsvText={handleImportCsvText}
+          onImportGasUrl={handleImportGasUrl}
+          onResetToSample={loadSampleCsv}
+          currentSource={dataSourceLabel}
+        />
       </div>
     );
   }
@@ -742,13 +941,20 @@ export default function App() {
 
         <div className="mobile-meta-block tabular">
           {hasPosition && (
-            <span
-              style={{ display: 'inline-flex', alignItems: 'center', gap: 3, fontWeight: 700 }}
-              className={holdingSeconds >= 480 ? 'txt-loss' : holdingSeconds >= 360 ? 'txt-warn' : ''}
-            >
-              <Clock size={12} />
-              {formatDuration(holdingSeconds)}
-            </span>
+            <>
+              <span className={`badge ${position!.side === 'LONG' ? 'long' : 'short'}`}>
+                {position!.side === 'LONG' ? '買' : '売'}
+                {position!.quantity}
+              </span>
+              <span
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 2, fontWeight: 700 }}
+                className={isOver8Min ? 'txt-loss' : eightMinActive && holdingSeconds >= 360 ? 'txt-warn' : ''}
+              >
+                <Clock size={11} />
+                {formatDuration(holdingSeconds)}
+                {isOver8Min ? '⚠' : ''}
+              </span>
+            </>
           )}
           <span
             style={{ fontWeight: 700 }}
@@ -781,7 +987,10 @@ export default function App() {
             pendingOrders={pendingOrders}
             executions={executions}
             latestBar={latestChartBar}
+            currentPrice={currentPrice}
+            barRemainingSec={barRemainingSec}
             resetSignal={resetSignal}
+            mobileVisible={mobileTab === 'chart'}
           />
 
           {/* Mobile Quick Trade Dock directly beneath chart */}
@@ -800,7 +1009,7 @@ export default function App() {
                 <button
                   className="close-all"
                   disabled={!hasPosition || isEnded}
-                  onClick={() => position && handleQuickClose(position.quantity)}
+                  onClick={() => position && handleQuickClose(position.quantity, true)}
                 >
                   全決済
                 </button>
@@ -808,7 +1017,7 @@ export default function App() {
               <div className="mobile-quick-actions">
                 <button
                   className="btn-buy"
-                  disabled={isEnded}
+                  disabled={isEnded || (isDailyLossLocked && (!hasPosition || position!.side !== 'SHORT'))}
                   onClick={() => handleSubmitOrder('BUY', 'MARKET')}
                 >
                   <span>買建 / 買戻 ({quantity})</span>
@@ -818,7 +1027,7 @@ export default function App() {
                 </button>
                 <button
                   className="btn-sell"
-                  disabled={isEnded}
+                  disabled={isEnded || (isDailyLossLocked && (!hasPosition || position!.side !== 'LONG'))}
                   onClick={() => handleSubmitOrder('SELL', 'MARKET')}
                 >
                   <span>売建 / 売埋 ({quantity})</span>
@@ -839,8 +1048,11 @@ export default function App() {
             pendingOrders={pendingOrders}
             executions={executions}
             onCancelOrder={handleCancelOrder}
-            onQuickClosePosition={handleQuickClose}
+            onQuickClosePosition={(qty) =>
+              handleQuickClose(qty, Boolean(position && qty >= position.quantity))
+            }
             isEnded={isEnded}
+            eightMinRuleActive={eightMinActive}
           />
         </div>
 
@@ -853,6 +1065,7 @@ export default function App() {
           blindMode={blindMode}
           orderBook={orderBook}
           position={position}
+          pendingOrders={pendingOrders}
           holdingSeconds={holdingSeconds}
           unrealizedPnl={unrealizedPnl}
           realizedPnl={realizedPnl}
@@ -862,8 +1075,10 @@ export default function App() {
           onChangeQuantity={setQuantity}
           limitPrice={limitPrice}
           onChangeLimitPrice={setLimitPrice}
-          onSubmitOrder={handleSubmitOrder}
-          onCloseAll={() => position && handleQuickClose(position.quantity)}
+          onSubmitOrder={(side) => handleSubmitOrder(side)}
+          onCloseAll={() => position && handleQuickClose(position.quantity, true)}
+          onDoten={handleDoten}
+          onCancelAllOrders={handleCancelAllOrders}
           discipline={discipline}
           onChangeMaxDailyLoss={(val) =>
             setDiscipline((d) => ({ ...d, maxDailyLoss: val }))
@@ -889,9 +1104,6 @@ export default function App() {
         >
           <Layers size={18} />
           <span>板・詳細注文</span>
-          {pendingOrders.length > 0 && (
-            <span className="mobile-nav-badge">{pendingOrders.length}</span>
-          )}
         </button>
         <button
           className={`mobile-nav-btn ${mobileTab === 'positions' ? 'active' : ''}`}
@@ -899,7 +1111,11 @@ export default function App() {
         >
           <ListOrdered size={18} />
           <span>建玉・履歴</span>
-          {hasPosition && <span className="mobile-nav-badge">1</span>}
+          {(hasPosition || pendingOrders.length > 0) && (
+            <span className="mobile-nav-badge">
+              {(hasPosition ? 1 : 0) + pendingOrders.length}
+            </span>
+          )}
         </button>
       </nav>
 
@@ -916,8 +1132,10 @@ export default function App() {
         isOpen={summaryOpen}
         onClose={() => setSummaryOpen(false)}
         dateLabel={currentDay?.date ?? ''}
+        blindMode={blindMode}
         isEnded={isEnded}
         stats={sessionStats}
+        intradayMaxDd={intradayMaxDd}
         executions={executions}
         onReplaySameDay={() => initDaySession(days, selectedDayIdx, blindMode)}
         onNextRandomDay={handleStartRandomBlind}
@@ -926,15 +1144,40 @@ export default function App() {
       <NanpinConfirmModal
         isOpen={Boolean(nanpinReq)}
         sideLabel={nanpinReq?.side === 'BUY' ? '信用買い建' : '信用売り建'}
+        position={position}
         unrealizedPnl={unrealizedPnl}
         addQuantity={nanpinReq?.quantity ?? 0}
-        price={nanpinReq?.price ?? currentPrice}
-        onCancel={() => setNanpinReq(null)}
+        price={nanpinReq?.orderType === 'MARKET' ? currentPrice : nanpinReq?.price ?? currentPrice}
+        onCancel={() => {
+          const resume = nanpinReq?.wasPlaying;
+          setNanpinReq(null);
+          if (resume && !isEnded) setIsPlaying(true);
+        }}
+        onStopLossAll={() => {
+          const resume = nanpinReq?.wasPlaying;
+          setNanpinReq(null);
+          if (positionRef.current && !isEnded) {
+            handleQuickClose(positionRef.current.quantity, true);
+          }
+          if (resume && !isEnded) setIsPlaying(true);
+        }}
         onConfirm={() => {
           if (nanpinReq) {
-            commitOrder(nanpinReq.side, nanpinReq.orderType, nanpinReq.quantity, nanpinReq.price);
+            const resume = nanpinReq.wasPlaying;
+            // Re-validate before committing
+            if (!isEnded && !isForceCloseMinute(currentMinuteOfDay) && !isDailyLossLocked) {
+              commitOrder(
+                nanpinReq.side,
+                nanpinReq.orderType,
+                nanpinReq.quantity,
+                nanpinReq.orderType === 'MARKET' ? currentPrice : nanpinReq.price
+              );
+            } else {
+              showToast('相場終了または損失上限ロック中のため追加発注を中止しました');
+            }
+            setNanpinReq(null);
+            if (resume && !isEnded) setIsPlaying(true);
           }
-          setNanpinReq(null);
         }}
       />
     </div>

@@ -1,8 +1,9 @@
-import React, { useMemo } from 'react';
-import { AlertTriangle, Clock, Lock, Minus, Plus } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { AlertTriangle, Clock, Lock, Minus, Plus, Repeat2, Trash2 } from 'lucide-react';
 import {
   DisciplineSettings,
   OrderType,
+  PendingOrder,
   Position,
   Side,
 } from '../types/trading';
@@ -18,6 +19,7 @@ interface OrderBoardPanelProps {
   blindMode: boolean;
   orderBook: OrderBookLevel[];
   position: Position | null;
+  pendingOrders: PendingOrder[];
   holdingSeconds: number;
   unrealizedPnl: number;
   realizedPnl: number;
@@ -29,6 +31,8 @@ interface OrderBoardPanelProps {
   onChangeLimitPrice: (p: number) => void;
   onSubmitOrder: (side: Side) => void;
   onCloseAll: () => void;
+  onDoten: () => void;
+  onCancelAllOrders: () => void;
   discipline: DisciplineSettings;
   onChangeMaxDailyLoss: (val: number) => void;
   isDailyLossLocked: boolean;
@@ -45,6 +49,7 @@ export const OrderBoardPanel: React.FC<OrderBoardPanelProps> = ({
   blindMode,
   orderBook,
   position,
+  pendingOrders,
   holdingSeconds,
   unrealizedPnl,
   realizedPnl,
@@ -56,12 +61,26 @@ export const OrderBoardPanel: React.FC<OrderBoardPanelProps> = ({
   onChangeLimitPrice,
   onSubmitOrder,
   onCloseAll,
+  onDoten,
+  onCancelAllOrders,
   discipline,
   onChangeMaxDailyLoss,
   isDailyLossLocked,
   isEnded,
   mobileActive = false,
 }) => {
+  // String inputs so mobile/PC users can backspace freely and commit on blur
+  const [limitPriceText, setLimitPriceText] = useState(String(limitPrice || ''));
+  const [maxLossText, setMaxLossText] = useState(String(discipline.maxDailyLoss));
+
+  useEffect(() => {
+    setLimitPriceText(limitPrice > 0 ? String(limitPrice) : '');
+  }, [limitPrice]);
+
+  useEffect(() => {
+    setMaxLossText(String(discipline.maxDailyLoss));
+  }, [discipline.maxDailyLoss]);
+
   const refPrice = prevClose ?? openPrice;
   const diff = currentPrice - refPrice;
   const diffPct = refPrice > 0 ? (diff / refPrice) * 100 : 0;
@@ -76,20 +95,41 @@ export const OrderBoardPanel: React.FC<OrderBoardPanelProps> = ({
     return m;
   }, [orderBook]);
 
-  // 8-minute rule timer state (480s = 8min, 360s = 6min caution)
+  // Map pending orders by price for DOM badges
+  const ordersByPrice = useMemo(() => {
+    const map = new Map<number, PendingOrder[]>();
+    for (const o of pendingOrders) {
+      const arr = map.get(o.price) ?? [];
+      arr.push(o);
+      map.set(o.price, arr);
+    }
+    return map;
+  }, [pendingOrders]);
+
   const hasPosition = Boolean(position && position.quantity > 0);
+  const eightMinActive = discipline.enabled && discipline.eightMinRuleEnabled;
   const timerState = !hasPosition
     ? 'idle'
-    : holdingSeconds >= 480
+    : eightMinActive && holdingSeconds >= 480
     ? 'danger'
-    : holdingSeconds >= 360
+    : eightMinActive && holdingSeconds >= 360
     ? 'caution'
     : 'active';
 
-  // Loss meter ratio
   const lossLimitAbs = Math.max(1000, Math.abs(discipline.maxDailyLoss));
   const currentLossAbs = totalDayPnl < 0 ? Math.abs(totalDayPnl) : 0;
   const lossRatio = Math.min(100, (currentLossAbs / lossLimitAbs) * 100);
+
+  // Determine button disabled states under daily loss lock
+  const buyBlockedByLock = isDailyLossLocked && (!hasPosition || position!.side !== 'SHORT');
+  const sellBlockedByLock = isDailyLossLocked && (!hasPosition || position!.side !== 'LONG');
+
+  const avgPriceRounded = hasPosition ? Math.round(position!.avgPrice) : null;
+  const tickDiff = hasPosition
+    ? position!.side === 'LONG'
+      ? Math.round(currentPrice - position!.avgPrice)
+      : Math.round(position!.avgPrice - currentPrice)
+    : 0;
 
   const handleDomClick = (price: number) => {
     onChangeLimitPrice(price);
@@ -98,10 +138,28 @@ export const OrderBoardPanel: React.FC<OrderBoardPanelProps> = ({
     }
   };
 
+  const commitLimitPriceText = () => {
+    const parsed = Math.round(Number(limitPriceText));
+    if (Number.isFinite(parsed) && parsed > 0) {
+      onChangeLimitPrice(parsed);
+    } else {
+      onChangeLimitPrice(currentPrice > 0 ? currentPrice : 1);
+    }
+  };
+
+  const commitMaxLossText = () => {
+    const parsed = Math.round(Number(maxLossText));
+    if (Number.isFinite(parsed) && parsed !== 0) {
+      onChangeMaxDailyLoss(parsed > 0 ? -parsed : parsed);
+    } else {
+      setMaxLossText(String(discipline.maxDailyLoss));
+    }
+  };
+
   return (
     <aside className={`right-column ${mobileActive ? 'mobile-show-order' : ''}`}>
-      {/* Current Price & Clock */}
-      <div className="price-ticker-card">
+      {/* Current Price & Clock (hidden on mobile because mobile-status-strip shows it) */}
+      <div className="price-ticker-card desktop-only-card">
         <div className="price-top-row">
           <div className={`current-price tabular ${diff > 0 ? 'txt-up' : diff < 0 ? 'txt-down' : ''}`}>
             {currentPrice > 0 ? currentPrice.toLocaleString('ja-JP') : '---'}
@@ -114,15 +172,28 @@ export const OrderBoardPanel: React.FC<OrderBoardPanelProps> = ({
           </div>
         </div>
         <div className="clock-row tabular">
-          <span>{blindMode ? '練習モード (日付非表示)' : dateLabel}</span>
+          <span>{blindMode && !isEnded ? '練習モード (日付非表示)' : dateLabel}</span>
           <span style={{ fontWeight: 700, color: '#e6edf7', fontSize: 13 }}>{displayTime}</span>
         </div>
       </div>
 
-      {/* 8-Minute Rule Timer */}
-      <div className={`timer-card ${timerState === 'danger' ? 'danger' : timerState === 'caution' ? 'caution' : ''}`}>
+      {/* 8-Minute Rule Timer & Active Position Quick Summary */}
+      <div
+        className={`timer-card desktop-only-card ${
+          timerState === 'danger' ? 'danger' : timerState === 'caution' ? 'caution' : ''
+        }`}
+      >
         <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-          <Clock size={14} className={timerState === 'danger' ? 'txt-loss' : timerState === 'caution' ? 'txt-warn' : 'txt-muted'} />
+          <Clock
+            size={14}
+            className={
+              timerState === 'danger'
+                ? 'txt-loss'
+                : timerState === 'caution'
+                ? 'txt-warn'
+                : 'txt-muted'
+            }
+          />
           <div>
             <div style={{ fontWeight: 700, fontSize: 11 }}>
               8分ルールタイマー
@@ -131,11 +202,29 @@ export const OrderBoardPanel: React.FC<OrderBoardPanelProps> = ({
                   超過! 決済検討
                 </span>
               )}
+              {!eightMinActive && (
+                <span className="txt-muted" style={{ marginLeft: 4, fontWeight: 400 }}>
+                  (OFF)
+                </span>
+              )}
             </div>
-            <div style={{ fontSize: 10, color: '#93a3bc' }}>
-              {hasPosition
-                ? `${position!.side === 'LONG' ? '買建' : '売建'} ${position!.quantity}株 保有中`
-                : '建玉なし (待機中)'}
+            <div className="tabular" style={{ fontSize: 10, color: '#93a3bc' }}>
+              {hasPosition ? (
+                <>
+                  <span className={position!.side === 'LONG' ? 'txt-up' : 'txt-down'} style={{ fontWeight: 700 }}>
+                    {position!.side === 'LONG' ? '買' : '売'}
+                    {position!.quantity}
+                  </span>{' '}
+                  @{Math.round(position!.avgPrice).toLocaleString()} (
+                  <span className={unrealizedPnl > 0 ? 'txt-profit' : unrealizedPnl < 0 ? 'txt-loss' : ''}>
+                    {formatYen(unrealizedPnl, true)} / {tickDiff >= 0 ? '+' : ''}
+                    {tickDiff}円
+                  </span>
+                  )
+                </>
+              ) : (
+                '建玉なし (待機中)'
+              )}
             </div>
           </div>
         </div>
@@ -152,17 +241,20 @@ export const OrderBoardPanel: React.FC<OrderBoardPanelProps> = ({
       <div className="dom-section">
         <div className="dom-header">
           <span style={{ textAlign: 'right' }}>売気配</span>
-          <span style={{ textAlign: 'center' }}>値段(クリック)</span>
+          <span style={{ textAlign: 'center' }}>値段(タップ)</span>
           <span style={{ textAlign: 'left' }}>買気配</span>
         </div>
         <div className="dom-body tabular">
           {orderBook.map((lv) => {
             const askPct = lv.askSize > 0 ? Math.min(100, (lv.askSize / maxDomSize) * 100) : 0;
             const bidPct = lv.bidSize > 0 ? Math.min(100, (lv.bidSize / maxDomSize) * 100) : 0;
+            const isAvgPrice = avgPriceRounded === lv.price;
+            const levelOrders = ordersByPrice.get(lv.price);
+
             return (
               <div
                 key={lv.price}
-                className={`dom-row ${lv.isCurrent ? 'current' : ''}`}
+                className={`dom-row ${lv.isCurrent ? 'current' : ''} ${isAvgPrice ? 'avg-line' : ''}`}
                 onClick={() => handleDomClick(lv.price)}
                 title="クリックして指値/逆指値価格にセット"
               >
@@ -172,7 +264,14 @@ export const OrderBoardPanel: React.FC<OrderBoardPanelProps> = ({
                     {lv.askSize > 0 ? lv.askSize.toLocaleString() : ''}
                   </span>
                 </div>
-                <div className="dom-cell price">{lv.price.toLocaleString()}</div>
+                <div className="dom-cell price">
+                  <span>{lv.price.toLocaleString()}</span>
+                  {levelOrders && levelOrders.length > 0 && (
+                    <span className="dom-order-dot" title="未約定注文あり">
+                      ●
+                    </span>
+                  )}
+                </div>
                 <div className="dom-cell bid">
                   {lv.bidSize > 0 && <div className="dom-bar bid" style={{ width: `${bidPct}%` }} />}
                   <span style={{ position: 'relative' }}>
@@ -201,10 +300,10 @@ export const OrderBoardPanel: React.FC<OrderBoardPanelProps> = ({
               style={{ flex: 1 }}
               className={orderType === t ? 'active' : ''}
               onClick={() => {
-                onChangeOrderType(t);
-                if (t !== 'MARKET' && limitPrice <= 0 && currentPrice > 0) {
+                if (orderType === 'MARKET' && t !== 'MARKET' && currentPrice > 0) {
                   onChangeLimitPrice(currentPrice);
                 }
+                onChangeOrderType(t);
               }}
             >
               {label}
@@ -233,7 +332,7 @@ export const OrderBoardPanel: React.FC<OrderBoardPanelProps> = ({
             className="close-all"
             disabled={!hasPosition || isEnded}
             onClick={onCloseAll}
-            title="保有中の建玉を成行で全決済"
+            title="保有建玉を成行全決済＋未約定注文を全取消 (F)"
           >
             全決済
           </button>
@@ -253,11 +352,15 @@ export const OrderBoardPanel: React.FC<OrderBoardPanelProps> = ({
                 <Minus size={11} />
               </button>
               <input
-                type="number"
-                step={1}
-                value={limitPrice || ''}
-                onChange={(e) => onChangeLimitPrice(Math.max(1, Math.round(Number(e.target.value) || 0)))}
-                className="tabular"
+                type="text"
+                inputMode="numeric"
+                value={limitPriceText}
+                onChange={(e) => setLimitPriceText(e.target.value.replace(/[^0-9]/g, ''))}
+                onBlur={commitLimitPriceText}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') commitLimitPriceText();
+                }}
+                className="tabular mobile-num-input"
               />
               <button onClick={() => onChangeLimitPrice(limitPrice + 1)} title="+1円">
                 <Plus size={11} />
@@ -273,10 +376,17 @@ export const OrderBoardPanel: React.FC<OrderBoardPanelProps> = ({
         <div className="action-buttons">
           <button
             className="btn-buy"
-            disabled={isEnded}
+            disabled={isEnded || buyBlockedByLock}
             onClick={() => onSubmitOrder('BUY')}
+            title="信用買い建 / 買戻 (B)"
           >
-            <span>信用 買い建 / 買戻</span>
+            <span>
+              {buyBlockedByLock
+                ? '新規ロック中'
+                : hasPosition && position!.side === 'SHORT' && isDailyLossLocked
+                ? '返済専用 買戻'
+                : '信用 買い建 / 買戻'}
+            </span>
             <span className="tabular" style={{ fontSize: 11, opacity: 0.9 }}>
               {orderType === 'MARKET'
                 ? `成行 @${currentPrice.toLocaleString()}`
@@ -285,15 +395,40 @@ export const OrderBoardPanel: React.FC<OrderBoardPanelProps> = ({
           </button>
           <button
             className="btn-sell"
-            disabled={isEnded}
+            disabled={isEnded || sellBlockedByLock}
             onClick={() => onSubmitOrder('SELL')}
+            title="信用売り建 / 売埋 (S)"
           >
-            <span>信用 売り建 / 売埋</span>
+            <span>
+              {sellBlockedByLock
+                ? '新規ロック中'
+                : hasPosition && position!.side === 'LONG' && isDailyLossLocked
+                ? '返済専用 売埋'
+                : '信用 売り建 / 売埋'}
+            </span>
             <span className="tabular" style={{ fontSize: 11, opacity: 0.9 }}>
               {orderType === 'MARKET'
                 ? `成行 @${currentPrice.toLocaleString()}`
                 : `${orderType === 'LIMIT' ? '指値' : '逆指'} @${limitPrice.toLocaleString()}`}
             </span>
+          </button>
+        </div>
+
+        {/* Speed utility row: Doten & Cancel All */}
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 5 }}>
+          <button
+            disabled={!hasPosition || isEnded || isDailyLossLocked}
+            onClick={onDoten}
+            title="同株数で即ドテン反転 (R)"
+          >
+            <Repeat2 size={12} /> ドテン反転
+          </button>
+          <button
+            disabled={pendingOrders.length === 0}
+            onClick={onCancelAllOrders}
+            title="未約定の指値・逆指値を一括取消 (C)"
+          >
+            <Trash2 size={12} /> 全注文取消 ({pendingOrders.length})
           </button>
         </div>
 
@@ -303,7 +438,7 @@ export const OrderBoardPanel: React.FC<OrderBoardPanelProps> = ({
             <span style={{ display: 'flex', alignItems: 'center', gap: 4, fontWeight: 600 }}>
               {isDailyLossLocked ? (
                 <>
-                  <Lock size={12} /> 新規発注ロック中 (上限到達)
+                  <Lock size={12} /> 新規ロック中
                 </>
               ) : (
                 <>
@@ -313,15 +448,16 @@ export const OrderBoardPanel: React.FC<OrderBoardPanelProps> = ({
             </span>
             <div style={{ display: 'flex', alignItems: 'center', gap: 3 }}>
               <input
-                type="number"
-                step={5000}
-                value={discipline.maxDailyLoss}
-                onChange={(e) => {
-                  const v = Math.round(Number(e.target.value) || -30000);
-                  onChangeMaxDailyLoss(v > 0 ? -v : v);
+                type="text"
+                inputMode="numeric"
+                value={maxLossText}
+                onChange={(e) => setMaxLossText(e.target.value.replace(/[^0-9-]/g, ''))}
+                onBlur={commitMaxLossText}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') commitMaxLossText();
                 }}
-                className="tabular"
-                style={{ width: 72, padding: '2px 4px', textAlign: 'right', fontSize: 10 }}
+                className="tabular mobile-num-input"
+                style={{ width: 76, padding: '2px 4px', textAlign: 'right', fontSize: 11 }}
               />
               <span>円</span>
             </div>
@@ -340,7 +476,7 @@ export const OrderBoardPanel: React.FC<OrderBoardPanelProps> = ({
             style={{ display: 'flex', justifyContent: 'space-between', marginTop: 3, fontSize: 10 }}
           >
             <span>本日合計: {formatYen(totalDayPnl, true)}</span>
-            <span>{discipline.enabled ? 'ガード有効' : 'ガードOFF'}</span>
+            <span className="txt-muted">キー: Space/B/S/F/R/C</span>
           </div>
         </div>
       </div>

@@ -10,6 +10,8 @@ interface DataImportModalProps {
   currentSource: string;
 }
 
+const GAS_URL_STORAGE_KEY = 'ibiden_sim_gas_url';
+
 export const DataImportModal: React.FC<DataImportModalProps> = ({
   isOpen,
   onClose,
@@ -19,7 +21,13 @@ export const DataImportModal: React.FC<DataImportModalProps> = ({
   currentSource,
 }) => {
   const [dragging, setDragging] = useState(false);
-  const [gasUrl, setGasUrl] = useState('');
+  const [gasUrl, setGasUrl] = useState(() => {
+    try {
+      return window.localStorage.getItem(GAS_URL_STORAGE_KEY) ?? '';
+    } catch {
+      return '';
+    }
+  });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -54,6 +62,11 @@ export const DataImportModal: React.FC<DataImportModalProps> = ({
     setError(null);
     setLoading(true);
     try {
+      try {
+        window.localStorage.setItem(GAS_URL_STORAGE_KEY, gasUrl.trim());
+      } catch {
+        // ignore storage errors
+      }
       await onImportGasUrl(gasUrl.trim());
       onClose();
     } catch (e) {
@@ -107,6 +120,7 @@ export const DataImportModal: React.FC<DataImportModalProps> = ({
               onChange={(e) => {
                 const f = e.target.files?.[0];
                 if (f) void handleFile(f);
+                e.target.value = '';
               }}
             />
           </div>

@@ -7,8 +7,10 @@ interface SummaryModalProps {
   isOpen: boolean;
   onClose: () => void;
   dateLabel: string;
+  blindMode: boolean;
   isEnded: boolean;
   stats: SessionStats;
+  intradayMaxDd: number;
   executions: ExecutionRecord[];
   onReplaySameDay: () => void;
   onNextRandomDay: () => void;
@@ -18,13 +20,18 @@ export const SummaryModal: React.FC<SummaryModalProps> = ({
   isOpen,
   onClose,
   dateLabel,
+  blindMode,
   isEnded,
   stats,
+  intradayMaxDd,
   executions,
   onReplaySameDay,
   onNextRandomDay,
 }) => {
   if (!isOpen) return null;
+
+  const maskedDate = blindMode && !isEnded ? '非公開(練習中)' : dateLabel;
+  const displayMaxDd = Math.max(stats.maxDrawdown, intradayMaxDd);
 
   const pfLabel =
     stats.profitFactor === null
@@ -39,7 +46,9 @@ export const SummaryModal: React.FC<SummaryModalProps> = ({
         <div className="modal-header">
           <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
             <Trophy size={16} color="#f59e0b" />
-            {isEnded ? `セッション終了サマリー (${dateLabel})` : `トレード戦績サマリー (${dateLabel})`}
+            {isEnded
+              ? `セッション終了サマリー (${blindMode ? `正解日: ${dateLabel}` : dateLabel})`
+              : `トレード戦績サマリー (${maskedDate})`}
           </span>
           <button onClick={onClose}>
             <X size={14} />
@@ -59,7 +68,9 @@ export const SummaryModal: React.FC<SummaryModalProps> = ({
               </div>
             </div>
             <div className="stat-box">
-              <div className="stat-label">勝率 ({stats.winCount}勝 {stats.lossCount}敗)</div>
+              <div className="stat-label">
+                勝率 ({stats.winCount}勝 {stats.lossCount}敗{stats.evenCount > 0 ? ` ${stats.evenCount}分` : ''})
+              </div>
               <div className="stat-value">{stats.winRate.toFixed(1)}%</div>
             </div>
             <div className="stat-box">
@@ -67,9 +78,9 @@ export const SummaryModal: React.FC<SummaryModalProps> = ({
               <div className="stat-value">{pfLabel}</div>
             </div>
             <div className="stat-box">
-              <div className="stat-label">最大ドローダウン</div>
+              <div className="stat-label">最大DD (含み損含む)</div>
               <div className="stat-value txt-loss">
-                {stats.maxDrawdown > 0 ? `-${formatYen(stats.maxDrawdown)}` : '¥0'}
+                {displayMaxDd > 0 ? `-${formatYen(displayMaxDd)}` : '¥0'}
               </div>
             </div>
             <div className="stat-box">
@@ -90,7 +101,15 @@ export const SummaryModal: React.FC<SummaryModalProps> = ({
             </div>
           </div>
 
-          <div style={{ maxHeight: 260, overflowY: 'auto', border: '1px solid #252e40', borderRadius: 5 }}>
+          <div
+            style={{
+              maxHeight: 260,
+              overflowY: 'auto',
+              overflowX: 'auto',
+              border: '1px solid #252e40',
+              borderRadius: 5,
+            }}
+          >
             <table className="data-table">
               <thead>
                 <tr>
@@ -149,7 +168,7 @@ export const SummaryModal: React.FC<SummaryModalProps> = ({
         </div>
 
         <div className="modal-footer">
-          <button onClick={() => exportExecutionsToCsv(dateLabel, executions, stats)}>
+          <button onClick={() => exportExecutionsToCsv(maskedDate, executions, stats)}>
             <Download size={13} /> CSVエクスポート
           </button>
           <button

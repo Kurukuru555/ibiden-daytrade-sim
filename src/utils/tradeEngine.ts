@@ -27,19 +27,25 @@ export function calcUnrealizedPnl(position: Position | null, currentPrice: numbe
 }
 
 /**
- * Calculate active market holding seconds (excluding the 11:30-12:30 lunch break).
+ * Calculate active market holding seconds (accurately excluding overlap with 11:30:00-12:30:00 lunch break).
  */
 export function calcHoldingSeconds(
   position: Position | null,
   currentTimestampSec: number,
-  currentMinuteOfDay: number
+  _currentMinuteOfDay: number
 ): number {
   if (!position) return 0;
-  let elapsed = Math.max(0, currentTimestampSec - position.openedAtSec);
-  if (position.openedMinuteOfDay <= 11 * 60 + 30 && currentMinuteOfDay >= 12 * 60 + 30) {
-    elapsed = Math.max(0, elapsed - 3600);
-  }
-  return elapsed;
+  const startSec = position.openedAtSec;
+  const endSec = Math.max(startSec, currentTimestampSec);
+  const elapsed = endSec - startSec;
+
+  // Compute day-start UTC epoch (JST-shifted) to find exact 11:30:00 - 12:30:00 overlap
+  const dayStartSec = Math.floor(startSec / 86400) * 86400;
+  const lunchStart = dayStartSec + (11 * 60 + 30) * 60;
+  const lunchEnd = dayStartSec + (12 * 60 + 30) * 60;
+  const overlap = Math.max(0, Math.min(endSec, lunchEnd) - Math.max(startSec, lunchStart));
+
+  return Math.max(0, elapsed - overlap);
 }
 
 /**
@@ -59,6 +65,17 @@ export function isAdverseNanpin(
 }
 
 /**
+ * Check if an order is opposite direction to the current position.
+ */
+export function isOppositeDirection(position: Position | null, side: Side): boolean {
+  if (!position || position.quantity <= 0) return false;
+  return (
+    (position.side === 'LONG' && side === 'SELL') ||
+    (position.side === 'SHORT' && side === 'BUY')
+  );
+}
+
+/**
  * Check if an order is purely reducing/closing the current position.
  */
 export function isReducingOrder(
@@ -67,10 +84,7 @@ export function isReducingOrder(
   quantity: number
 ): boolean {
   if (!position || position.quantity <= 0) return false;
-  const isOpposite =
-    (position.side === 'LONG' && side === 'SELL') ||
-    (position.side === 'SHORT' && side === 'BUY');
-  return isOpposite && quantity <= position.quantity;
+  return isOppositeDirection(position, side) && quantity <= position.quantity;
 }
 
 export interface FillResult {
@@ -381,7 +395,14 @@ export function exportExecutionsToCsv(
   ]);
 
   rows.push([]);
-  rows.push(['サマリー', '純損益', stats.totalPnl, '勝率(%)', stats.winRate.toFixed(1), 'PF', stats.profitFactor === Infinity ? 'INF' : (stats.profitFactor?.toFixed(2) ?? '-'), '最大DD', stats.maxDrawdown]);
+  rows.push(['--- サマリー ---', '値']);
+  rows.push(['確定純損益(円)', stats.totalPnl]);
+  rows.push(['決済トレード数', stats.tradeCount]);
+  rows.push(['勝敗(勝/敗/分)', `${stats.winCount}勝 ${stats.lossCount}敗 ${stats.evenCount}分`]);
+  rows.push(['勝率(%)', stats.winRate.toFixed(1)]);
+  rows.push(['プロフィットファクター(PF)', stats.profitFactor === Infinity ? 'INF' : (stats.profitFactor?.toFixed(2) ?? '-')]);
+  rows.push(['最大ドローダウン(確定ベース)', stats.maxDrawdown]);
+  rows.push(['平均保有時間(秒)', stats.avgHoldingSeconds]);
 
   const csvContent =
     '\uFEFF' +

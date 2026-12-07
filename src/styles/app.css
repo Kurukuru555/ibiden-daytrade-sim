@@ -524,6 +524,16 @@ input:focus {
   font-weight: 700;
 }
 
+.dom-row.avg-line {
+  box-shadow: inset 0 0 0 1px rgba(239, 68, 68, 0.75);
+}
+
+.dom-order-dot {
+  color: #f59e0b;
+  font-size: 8px;
+  margin-left: 3px;
+}
+
 .dom-cell {
   position: relative;
   padding: 0 6px;
@@ -867,13 +877,13 @@ input:focus {
     display: flex;
   }
 
-  /* Compact two-row header */
+  /* Compact two-row header with iOS top safe area */
   .header-bar {
     height: auto;
     min-height: 0;
     flex-wrap: wrap;
-    padding: 6px 8px;
-    gap: 6px;
+    padding: calc(6px + env(safe-area-inset-top, 0px)) 8px 6px;
+    gap: 5px;
   }
 
   .header-group {
@@ -1038,9 +1048,30 @@ input:focus {
     padding: 6px;
   }
 
-  /* Order panel touch sizing */
+  /* Order panel touch sizing & hide duplicate ticker/timer on mobile */
+  .desktop-only-card {
+    display: none !important;
+  }
+
+  .desktop-pos-table {
+    display: none;
+  }
+
+  .mobile-pos-card-wrap {
+    padding: 10px;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .mobile-pos-card {
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-strong);
+    border-radius: 6px;
+    padding: 10px;
+  }
+
   .dom-row {
-    height: 28px;
+    height: 26px;
     font-size: 12px;
   }
 
@@ -1053,9 +1084,9 @@ input:focus {
     min-height: 46px;
   }
 
-  .price-input-wrap input {
+  .mobile-num-input {
+    font-size: 16px !important;
     height: 36px;
-    font-size: 13px;
   }
 
   /* Bottom tabs panel mobile tweaks */
@@ -1130,13 +1161,22 @@ input:focus {
     max-height: 92dvh;
   }
 
+  .modal-footer {
+    flex-wrap: wrap;
+  }
+
+  .modal-footer button {
+    min-height: 38px;
+    flex: 1 1 auto;
+  }
+
   .stats-grid {
     grid-template-columns: repeat(2, 1fr);
   }
 
   .toast-banner {
-    top: auto;
-    bottom: calc(60px + env(safe-area-inset-bottom, 0px));
+    top: calc(96px + env(safe-area-inset-top, 0px));
+    bottom: auto;
     max-width: 92vw;
     text-align: center;
   }

@@ -26,7 +26,6 @@ export function generateTicksForBar(bar: OHLCVBar, barIndex: number, steps = TIC
   const isBull = bar.close >= bar.open;
   const range = Math.max(0, bar.high - bar.low);
 
-  // Anchor indices along the path: 0 (open) -> p1 -> p2 -> steps-1 (close)
   const p1 = Math.max(2, Math.min(steps - 6, Math.round(steps * (0.24 + rand() * 0.12))));
   const p2 = Math.max(p1 + 3, Math.min(steps - 3, Math.round(steps * (0.64 + rand() * 0.14))));
 
@@ -66,7 +65,6 @@ export function generateTicksForBar(bar: OHLCVBar, barIndex: number, steps = TIC
     }
   }
 
-  // Generate cumulative volume curve
   const volWeights: number[] = [];
   let wSum = 0;
   for (let i = 0; i < steps; i++) {
@@ -90,9 +88,11 @@ export function generateTicksForBar(bar: OHLCVBar, barIndex: number, steps = TIC
     cumWeight += volWeights[i];
 
     const runningVolume =
-      i === steps - 1
+      bar.volume === 0
+        ? 0
+        : i === steps - 1
         ? bar.volume
-        : Math.round((bar.volume * (cumWeight / wSum)) / 100) * 100;
+        : Math.max(100, Math.round((bar.volume * (cumWeight / wSum)) / 100) * 100);
 
     const sec = Math.min(59, Math.floor((i / steps) * 60));
     const displayTime = `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}:${String(sec).padStart(2, '0')}`;
@@ -127,36 +127,55 @@ export interface OrderBookLevel {
 
 /**
  * Generate a realistic simulated Japanese stock order book (DOM) around current price (1-yen tick).
+ * Maintains a valid 1-yen bid/ask spread (never both ask and bid at the same price) and
+ * preserves price-level liquidity continuity across ticks using price-anchored seeding + small delta jitter.
  */
 export function generateSimulatedOrderBook(
   currentPrice: number,
   barVolume: number,
-  seedKey: number,
-  levelsEachSide = 7
+  tickSeq: number,
+  isUptick: boolean,
+  levelsEachSide = 6
 ): OrderBookLevel[] {
-  const rand = seededRandom(seedKey);
   const baseLot = Math.max(200, Math.round(Math.max(barVolume, 6000) / 35 / 100) * 100);
   const levels: OrderBookLevel[] = [];
 
-  // Asks (above currentPrice, descending)
-  for (let offset = levelsEachSide; offset >= 1; offset--) {
-    const price = currentPrice + offset;
-    const isRound = price % 10 === 0 ? 1.8 : price % 5 === 0 ? 1.3 : 1.0;
-    const askSize = Math.max(100, Math.round((baseLot * (0.4 + rand() * 1.8) * isRound) / 100) * 100);
-    levels.push({ price, askSize, bidSize: 0, isCurrent: false });
+  // Realistic 1-yen spread: on uptick bestAsk = currentPrice+1, bestBid = currentPrice;
+  // on downtick bestAsk = currentPrice, bestBid = currentPrice-1.
+  const bestAsk = isUptick ? currentPrice + 1 : currentPrice;
+  const bestBid = bestAsk - 1;
+
+  const sizeForPrice = (price: number, sideSalt: number): number => {
+    // Stable base liquidity per price level + mild tick-by-tick churn
+    const levelRand = seededRandom(price * 7919 + sideSalt);
+    const churnRand = seededRandom(price * 104729 + Math.floor(tickSeq / 2) * 31 + sideSalt);
+    const isRound = price % 50 === 0 ? 2.4 : price % 10 === 0 ? 1.7 : price % 5 === 0 ? 1.25 : 1.0;
+    const base = baseLot * (0.45 + levelRand() * 1.4) * isRound;
+    const jitter = 0.8 + churnRand() * 0.4;
+    return Math.max(100, Math.round((base * jitter) / 100) * 100);
+  };
+
+  // Asks (descending down to bestAsk)
+  for (let offset = levelsEachSide; offset >= 0; offset--) {
+    const price = bestAsk + offset;
+    levels.push({
+      price,
+      askSize: sizeForPrice(price, 101),
+      bidSize: 0,
+      isCurrent: price === currentPrice,
+    });
   }
 
-  // Current price row (shows active touch)
-  const askTouch = Math.max(100, Math.round((baseLot * (0.3 + rand() * 0.9)) / 100) * 100);
-  const bidTouch = Math.max(100, Math.round((baseLot * (0.3 + rand() * 0.9)) / 100) * 100);
-  levels.push({ price: currentPrice, askSize: askTouch, bidSize: bidTouch, isCurrent: true });
-
-  // Bids (below currentPrice, descending)
-  for (let offset = 1; offset <= levelsEachSide; offset++) {
-    const price = currentPrice - offset;
-    const isRound = price % 10 === 0 ? 1.8 : price % 5 === 0 ? 1.3 : 1.0;
-    const bidSize = Math.max(100, Math.round((baseLot * (0.4 + rand() * 1.8) * isRound) / 100) * 100);
-    levels.push({ price, askSize: 0, bidSize, isCurrent: false });
+  // Bids (descending from bestBid)
+  for (let offset = 0; offset <= levelsEachSide; offset++) {
+    const price = bestBid - offset;
+    if (price <= 0) continue;
+    levels.push({
+      price,
+      askSize: 0,
+      bidSize: sizeForPrice(price, 202),
+      isCurrent: price === currentPrice,
+    });
   }
 
   return levels;

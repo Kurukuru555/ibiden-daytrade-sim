@@ -14,6 +14,7 @@ interface BottomTabsPanelProps {
   onCancelOrder: (id: string) => void;
   onQuickClosePosition: (qty: number) => void;
   isEnded: boolean;
+  eightMinRuleActive: boolean;
 }
 
 type TabKey = 'position' | 'orders' | 'executions';
@@ -38,10 +39,11 @@ export const BottomTabsPanel: React.FC<BottomTabsPanelProps> = ({
   onCancelOrder,
   onQuickClosePosition,
   isEnded,
+  eightMinRuleActive,
 }) => {
   const [activeTab, setActiveTab] = useState<TabKey>('position');
   const totalPnl = realizedPnl + unrealizedPnl;
-  const isOver8Min = Boolean(position && holdingSeconds >= 480);
+  const isOver8Min = Boolean(position && eightMinRuleActive && holdingSeconds >= 480);
 
   return (
     <section className="bottom-panel">
@@ -91,7 +93,61 @@ export const BottomTabsPanel: React.FC<BottomTabsPanelProps> = ({
 
       <div className="bottom-content">
         {activeTab === 'position' && (
-          <table className="data-table">
+          <>
+            {/* Mobile compact position card so PnL & Close buttons never need horizontal scroll */}
+            <div className="mobile-only mobile-pos-card-wrap">
+              {position && position.quantity > 0 ? (
+                <div className="mobile-pos-card tabular">
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span className={`badge ${position.side === 'LONG' ? 'long' : 'short'}`}>
+                      {position.side === 'LONG' ? '信用買建' : '信用売建'} {position.quantity.toLocaleString()}株
+                    </span>
+                    <span
+                      className={isOver8Min ? 'txt-loss' : eightMinRuleActive && holdingSeconds >= 360 ? 'txt-warn' : ''}
+                      style={{ fontWeight: 700 }}
+                    >
+                      保有 {formatDuration(holdingSeconds)} {isOver8Min ? '⚠8分超過' : ''}
+                    </span>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 6 }}>
+                    <span style={{ color: '#93a3bc' }}>
+                      建値 {position.avgPrice.toLocaleString()} → 現在 {currentPrice.toLocaleString()}
+                    </span>
+                    <strong
+                      className={unrealizedPnl > 0 ? 'txt-profit' : unrealizedPnl < 0 ? 'txt-loss' : ''}
+                      style={{ fontSize: 15 }}
+                    >
+                      {formatYen(unrealizedPnl, true)}
+                    </strong>
+                  </div>
+                  <div style={{ display: 'flex', gap: 6, marginTop: 8 }}>
+                    {position.quantity > 100 && (
+                      <button
+                        style={{ flex: 1, minHeight: 36 }}
+                        disabled={isEnded}
+                        onClick={() => onQuickClosePosition(100)}
+                      >
+                        100株決済
+                      </button>
+                    )}
+                    <button
+                      className="close-all"
+                      style={{ flex: 1, minHeight: 36 }}
+                      disabled={isEnded}
+                      onClick={() => onQuickClosePosition(position.quantity)}
+                    >
+                      全決済 ({position.quantity}株)
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div style={{ textAlign: 'center', color: '#627189', padding: 24, width: '100%' }}>
+                  現在保有中の建玉はありません
+                </div>
+              )}
+            </div>
+
+            <table className="data-table desktop-pos-table">
             <thead>
               <tr>
                 <th>売買区分</th>
@@ -161,6 +217,7 @@ export const BottomTabsPanel: React.FC<BottomTabsPanelProps> = ({
               )}
             </tbody>
           </table>
+          </>
         )}
 
         {activeTab === 'orders' && (

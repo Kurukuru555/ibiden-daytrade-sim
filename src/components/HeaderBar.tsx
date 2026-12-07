@@ -69,19 +69,23 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
 
         <span className={`session-pill ${sessionPhaseTone}`}>{sessionPhaseLabel}</span>
 
-        <select
-          value={selectedDayIdx}
-          onChange={(e) => onSelectDay(Number(e.target.value))}
-          title="シミュレーション対象日"
-        >
-          {days.map((d, idx) => (
-            <option key={d.date} value={idx}>
-              {blindMode && idx === selectedDayIdx
-                ? `練習日 #${idx + 1} (日付非表示)`
-                : `${d.date} (${d.bars[0]?.time.slice(0, 5)}〜)`}
-            </option>
-          ))}
-        </select>
+        {blindMode && !isEnded ? (
+          <span className="session-pill" title="ランダム練習中（日付は終了時に公開）">
+            日付非公開 (練習中)
+          </span>
+        ) : (
+          <select
+            value={selectedDayIdx}
+            onChange={(e) => onSelectDay(Number(e.target.value))}
+            title="シミュレーション対象日"
+          >
+            {days.map((d, idx) => (
+              <option key={d.date} value={idx}>
+                {d.date} ({d.bars[0]?.time.slice(0, 5)}〜)
+              </option>
+            ))}
+          </select>
+        )}
 
         <button
           className={blindMode ? 'active' : ''}

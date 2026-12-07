@@ -11,6 +11,7 @@ import {
   UTCTimestamp,
   createChart,
 } from 'lightweight-charts';
+import { LocateFixed } from 'lucide-react';
 import {
   ExecutionRecord,
   IndicatorVisibility,
@@ -20,6 +21,7 @@ import {
   Timeframe,
 } from '../types/trading';
 import { IndicatorBundle } from '../utils/indicators';
+import { calcUnrealizedPnl, formatYen } from '../utils/tradeEngine';
 
 interface ChartPanelProps {
   bundle: IndicatorBundle;
@@ -31,7 +33,10 @@ interface ChartPanelProps {
   pendingOrders: PendingOrder[];
   executions: ExecutionRecord[];
   latestBar: OHLCVBar | null;
+  currentPrice: number;
+  barRemainingSec: number;
   resetSignal: number;
+  mobileVisible: boolean;
 }
 
 function formatUtcAsJstHm(tsSec: number): string {
@@ -51,7 +56,10 @@ export const ChartPanel: React.FC<ChartPanelProps> = ({
   pendingOrders,
   executions,
   latestBar,
+  currentPrice,
+  barRemainingSec,
   resetSignal,
+  mobileVisible,
 }) => {
   const mainContainerRef = useRef<HTMLDivElement | null>(null);
   const rsiContainerRef = useRef<HTMLDivElement | null>(null);
@@ -76,6 +84,16 @@ export const ChartPanel: React.FC<ChartPanelProps> = ({
 
   const priceLinesRef = useRef<IPriceLine[]>([]);
   const syncingRef = useRef(false);
+  const pendingScrollResetRef = useRef(false);
+
+  const syncSubchartsToMain = () => {
+    const mainRange = mainChartRef.current?.timeScale().getVisibleLogicalRange();
+    if (!mainRange) return;
+    syncingRef.current = true;
+    rsiChartRef.current?.timeScale().setVisibleLogicalRange(mainRange);
+    macdChartRef.current?.timeScale().setVisibleLogicalRange(mainRange);
+    syncingRef.current = false;
+  };
 
   // Initialize main chart once
   useEffect(() => {
@@ -175,7 +193,7 @@ export const ChartPanel: React.FC<ChartPanelProps> = ({
     };
   }, []);
 
-  // Initialize / teardown RSI chart
+  // Initialize / teardown RSI chart with fixed 0-100 visual range
   useEffect(() => {
     if (!visibility.rsi) {
       rsiChartRef.current?.remove();
@@ -198,7 +216,7 @@ export const ChartPanel: React.FC<ChartPanelProps> = ({
       },
       rightPriceScale: {
         borderColor: '#252e40',
-        scaleMargins: { top: 0.1, bottom: 0.1 },
+        scaleMargins: { top: 0.08, bottom: 0.08 },
       },
       timeScale: {
         visible: false,
@@ -211,12 +229,22 @@ export const ChartPanel: React.FC<ChartPanelProps> = ({
       lineWidth: 1,
       priceLineVisible: false,
       lastValueVisible: true,
+      autoscaleInfoProvider: () => ({
+        priceRange: { minValue: 10, maxValue: 90 },
+      }),
     });
     series.createPriceLine({
       price: 70,
       color: 'rgba(239, 83, 80, 0.5)',
       lineWidth: 1,
       lineStyle: LineStyle.Dashed,
+      axisLabelVisible: false,
+    });
+    series.createPriceLine({
+      price: 50,
+      color: 'rgba(148, 163, 184, 0.25)',
+      lineWidth: 1,
+      lineStyle: LineStyle.Dotted,
       axisLabelVisible: false,
     });
     series.createPriceLine({
@@ -229,6 +257,14 @@ export const ChartPanel: React.FC<ChartPanelProps> = ({
 
     rsiChartRef.current = chart;
     rsiSeriesRef.current = series;
+
+    chart.timeScale().subscribeVisibleLogicalRangeChange((range) => {
+      if (syncingRef.current || !range) return;
+      syncingRef.current = true;
+      mainChartRef.current?.timeScale().setVisibleLogicalRange(range);
+      macdChartRef.current?.timeScale().setVisibleLogicalRange(range);
+      syncingRef.current = false;
+    });
 
     const ro = new ResizeObserver(() => {
       if (el.clientWidth > 0 && el.clientHeight > 0) {
@@ -245,7 +281,7 @@ export const ChartPanel: React.FC<ChartPanelProps> = ({
     };
   }, [visibility.rsi]);
 
-  // Initialize / teardown MACD chart
+  // Initialize / teardown MACD chart with zero baseline
   useEffect(() => {
     if (!visibility.macd) {
       macdChartRef.current?.remove();
@@ -288,6 +324,13 @@ export const ChartPanel: React.FC<ChartPanelProps> = ({
       priceLineVisible: false,
       lastValueVisible: false,
     });
+    macdLine.createPriceLine({
+      price: 0,
+      color: 'rgba(148, 163, 184, 0.35)',
+      lineWidth: 1,
+      lineStyle: LineStyle.Dashed,
+      axisLabelVisible: false,
+    });
     const sigLine = chart.addLineSeries({
       color: '#f97316',
       lineWidth: 1,
@@ -299,6 +342,14 @@ export const ChartPanel: React.FC<ChartPanelProps> = ({
     macdHistRef.current = hist;
     macdLineRef.current = macdLine;
     macdSignalRef.current = sigLine;
+
+    chart.timeScale().subscribeVisibleLogicalRangeChange((range) => {
+      if (syncingRef.current || !range) return;
+      syncingRef.current = true;
+      mainChartRef.current?.timeScale().setVisibleLogicalRange(range);
+      rsiChartRef.current?.timeScale().setVisibleLogicalRange(range);
+      syncingRef.current = false;
+    });
 
     const ro = new ResizeObserver(() => {
       if (el.clientWidth > 0 && el.clientHeight > 0) {
@@ -314,10 +365,31 @@ export const ChartPanel: React.FC<ChartPanelProps> = ({
     };
   }, [visibility.macd]);
 
-  // Reset visible range when switching day or resetting replay
+  // Mark scroll reset requested on day reset or timeframe switch (applied AFTER setData)
   useEffect(() => {
-    mainChartRef.current?.timeScale().fitContent();
+    pendingScrollResetRef.current = true;
   }, [resetSignal, timeframe]);
+
+  // Re-measure and re-sync charts when returning to chart tab on mobile
+  useEffect(() => {
+    if (!mobileVisible) return;
+    const raf = window.requestAnimationFrame(() => {
+      const mEl = mainContainerRef.current;
+      if (mEl && mEl.clientWidth > 0 && mEl.clientHeight > 0) {
+        mainChartRef.current?.resize(mEl.clientWidth, mEl.clientHeight);
+      }
+      const rEl = rsiContainerRef.current;
+      if (rEl && rEl.clientWidth > 0 && rEl.clientHeight > 0) {
+        rsiChartRef.current?.resize(rEl.clientWidth, rEl.clientHeight);
+      }
+      const mcEl = macdContainerRef.current;
+      if (mcEl && mcEl.clientWidth > 0 && mcEl.clientHeight > 0) {
+        macdChartRef.current?.resize(mcEl.clientWidth, mcEl.clientHeight);
+      }
+      syncSubchartsToMain();
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [mobileVisible]);
 
   // Update series data
   useEffect(() => {
@@ -362,51 +434,66 @@ export const ChartPanel: React.FC<ChartPanelProps> = ({
 
     if (visibility.rsi && rsiSeriesRef.current) {
       rsiSeriesRef.current.setData(
-        bundle.rsi.map((p) => ({ time: p.time as UTCTimestamp, value: p.value }))
+        bundle.rsi.map((p) =>
+          'value' in p
+            ? { time: p.time as UTCTimestamp, value: p.value }
+            : { time: p.time as UTCTimestamp }
+        )
       );
     }
 
     if (visibility.macd && macdLineRef.current && macdSignalRef.current && macdHistRef.current) {
       macdHistRef.current.setData(
-        bundle.macdHist.map((p) => ({ time: p.time as UTCTimestamp, value: p.value, color: p.color }))
+        bundle.macdHist.map((p) =>
+          'value' in p
+            ? { time: p.time as UTCTimestamp, value: p.value, color: p.color }
+            : { time: p.time as UTCTimestamp }
+        )
       );
       macdLineRef.current.setData(
-        bundle.macdLine.map((p) => ({ time: p.time as UTCTimestamp, value: p.value }))
+        bundle.macdLine.map((p) =>
+          'value' in p
+            ? { time: p.time as UTCTimestamp, value: p.value }
+            : { time: p.time as UTCTimestamp }
+        )
       );
       macdSignalRef.current.setData(
-        bundle.macdSignal.map((p) => ({ time: p.time as UTCTimestamp, value: p.value }))
+        bundle.macdSignal.map((p) =>
+          'value' in p
+            ? { time: p.time as UTCTimestamp, value: p.value }
+            : { time: p.time as UTCTimestamp }
+        )
       );
     }
 
-    // Sync subchart ranges with main chart
-    const mainRange = mainChartRef.current?.timeScale().getVisibleLogicalRange();
-    if (mainRange) {
-      syncingRef.current = true;
-      rsiChartRef.current?.timeScale().setVisibleLogicalRange(mainRange);
-      macdChartRef.current?.timeScale().setVisibleLogicalRange(mainRange);
-      syncingRef.current = false;
+    if (pendingScrollResetRef.current) {
+      pendingScrollResetRef.current = false;
+      mainChartRef.current?.timeScale().applyOptions({ barSpacing: 8 });
+      mainChartRef.current?.timeScale().scrollToRealTime();
     }
+
+    syncSubchartsToMain();
   }, [bundle, visibility]);
 
-  // Update execution markers & horizontal price lines (avg entry, limit, stop)
+  // Update horizontal price lines (avg entry with live PnL, limit, stop)
   useEffect(() => {
     const candle = candleSeriesRef.current;
     if (!candle) return;
 
-    // Clear old price lines
     for (const pl of priceLinesRef.current) {
       candle.removePriceLine(pl);
     }
     priceLinesRef.current = [];
 
     if (position && position.quantity > 0) {
+      const uPnl = calcUnrealizedPnl(position, currentPrice);
       const pl = candle.createPriceLine({
         price: position.avgPrice,
         color: position.side === 'LONG' ? '#ef4444' : '#3b82f6',
         lineWidth: 2,
         lineStyle: LineStyle.Solid,
         axisLabelVisible: true,
-        title: `${position.side === 'LONG' ? '買建' : '売建'} ${position.quantity}株 @${Math.round(position.avgPrice)}`,
+        title: `${position.side === 'LONG' ? '買建' : '売建'} ${position.quantity} @${Math.round(position.avgPrice)} (${formatYen(uPnl, true)})`,
       });
       priceLinesRef.current.push(pl);
     }
@@ -423,18 +510,26 @@ export const ChartPanel: React.FC<ChartPanelProps> = ({
       });
       priceLinesRef.current.push(pl);
     }
+  }, [position, pendingOrders, currentPrice]);
 
-    // Build markers aligned to current timeframe bars
-    if (bundle.bars.length === 0) {
+  // Update execution markers (aggregated per bar + side to prevent overlapping text)
+  const barsCount = bundle.bars.length;
+  useEffect(() => {
+    const candle = candleSeriesRef.current;
+    if (!candle) return;
+
+    if (barsCount === 0 || executions.length === 0) {
       candle.setMarkers([]);
       return;
     }
 
     const barTimes = bundle.bars.map((b) => b.timestampSec);
-    const markers: SeriesMarker<Time>[] = [];
+    const grouped = new Map<
+      string,
+      { time: number; side: 'BUY' | 'SELL'; qty: number; count: number; pnlSum: number; hasClose: boolean }
+    >();
 
     for (const ex of executions) {
-      // Find latest bar with timestampSec <= ex.timestampSec
       let matchedTs = barTimes[0];
       for (let i = barTimes.length - 1; i >= 0; i--) {
         if (barTimes[i] <= ex.timestampSec) {
@@ -442,29 +537,49 @@ export const ChartPanel: React.FC<ChartPanelProps> = ({
           break;
         }
       }
-
-      const isBuy = ex.side === 'BUY';
-      const isClose = ex.action === 'CLOSE_LONG' || ex.action === 'CLOSE_SHORT';
-      const pnlTag =
-        ex.realizedPnl !== null
-          ? ` (${ex.realizedPnl >= 0 ? '+' : ''}${ex.realizedPnl.toLocaleString()})`
-          : '';
-
-      markers.push({
-        time: matchedTs as UTCTimestamp,
-        position: isBuy ? 'belowBar' : 'aboveBar',
-        color: isClose ? (ex.realizedPnl !== null && ex.realizedPnl >= 0 ? '#22c55e' : '#f97316') : isBuy ? '#ef4444' : '#3b82f6',
-        shape: isBuy ? 'arrowUp' : 'arrowDown',
-        text: `${isBuy ? '買' : '売'}${ex.quantity}${pnlTag}`,
-      });
+      const key = `${matchedTs}_${ex.side}`;
+      const cur = grouped.get(key) ?? {
+        time: matchedTs,
+        side: ex.side,
+        qty: 0,
+        count: 0,
+        pnlSum: 0,
+        hasClose: false,
+      };
+      cur.qty += ex.quantity;
+      cur.count += 1;
+      if (ex.realizedPnl !== null) {
+        cur.pnlSum += ex.realizedPnl;
+        cur.hasClose = true;
+      }
+      grouped.set(key, cur);
     }
+
+    const markers: SeriesMarker<Time>[] = Array.from(grouped.values()).map((g) => {
+      const isBuy = g.side === 'BUY';
+      const countTag = g.count > 1 ? `x${g.count}` : '';
+      const pnlTag = g.hasClose ? ` (${g.pnlSum >= 0 ? '+' : ''}${g.pnlSum.toLocaleString()})` : '';
+      return {
+        time: g.time as UTCTimestamp,
+        position: isBuy ? 'belowBar' : 'aboveBar',
+        color: g.hasClose
+          ? g.pnlSum >= 0
+            ? '#22c55e'
+            : '#f97316'
+          : isBuy
+          ? '#ef4444'
+          : '#3b82f6',
+        shape: isBuy ? 'arrowUp' : 'arrowDown',
+        text: `${isBuy ? '買' : '売'}${g.qty}${countTag}${pnlTag}`,
+      };
+    });
 
     markers.sort((a, b) => Number(a.time) - Number(b.time));
     candle.setMarkers(markers);
-  }, [position, pendingOrders, executions, bundle.bars]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [executions, barsCount, timeframe]);
 
   const lastVwap = bundle.vwap.length > 0 ? bundle.vwap[bundle.vwap.length - 1].value : null;
-  const lastRsi = bundle.rsi.length > 0 ? bundle.rsi[bundle.rsi.length - 1].value : null;
 
   return (
     <div className="chart-section">
@@ -481,6 +596,17 @@ export const ChartPanel: React.FC<ChartPanelProps> = ({
               </button>
             ))}
           </div>
+
+          <button
+            onClick={() => {
+              mainChartRef.current?.timeScale().scrollToRealTime();
+              syncSubchartsToMain();
+            }}
+            title="最新足へスクロール復帰"
+          >
+            <LocateFixed size={12} />
+            最新
+          </button>
 
           <div className="indicator-toggles">
             {(
@@ -517,6 +643,7 @@ export const ChartPanel: React.FC<ChartPanelProps> = ({
             {lastVwap !== null && (
               <span style={{ color: '#22d3ee' }}>VWAP:{lastVwap.toFixed(1)}</span>
             )}
+            <span style={{ color: '#94a3b8' }}>残{barRemainingSec}s</span>
           </div>
         )}
       </div>
@@ -527,14 +654,19 @@ export const ChartPanel: React.FC<ChartPanelProps> = ({
         {visibility.rsi && (
           <div className="chart-pane sub" ref={rsiContainerRef}>
             <div className="pane-label tabular">
-              RSI(14) {lastRsi !== null ? `: ${lastRsi.toFixed(1)}` : ''}
+              RSI(14) {bundle.lastRsi !== null ? `: ${bundle.lastRsi.toFixed(1)}` : ''}
             </div>
           </div>
         )}
 
         {visibility.macd && (
           <div className="chart-pane sub" ref={macdContainerRef}>
-            <div className="pane-label tabular">MACD(12, 26, 9)</div>
+            <div className="pane-label tabular">
+              MACD(12,26,9)
+              {bundle.lastMacd !== null ? ` M:${bundle.lastMacd.toFixed(1)}` : ''}
+              {bundle.lastMacdSignal !== null ? ` S:${bundle.lastMacdSignal.toFixed(1)}` : ''}
+              {bundle.lastMacdHist !== null ? ` H:${bundle.lastMacdHist.toFixed(1)}` : ''}
+            </div>
           </div>
         )}
       </div>
