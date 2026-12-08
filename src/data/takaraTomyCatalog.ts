@@ -34,6 +34,74 @@ export interface OwnedMallItem {
   lastPurchasedAt: string;
 }
 
+export interface MallTrophy {
+  id: string;
+  title: string;
+  threshold: number;
+  description: string;
+  color: string;
+  emoji: string;
+}
+
+export const MALL_TROPHIES: MallTrophy[] = [
+  {
+    id: 'bronze',
+    title: 'ブロンズコレクター',
+    threshold: 50000,
+    description: '最初のお買い物！購入総額 ¥50,000 到達',
+    color: '#cd7f32',
+    emoji: '🥉',
+  },
+  {
+    id: 'silver',
+    title: 'シルバーコレクター',
+    threshold: 200000,
+    description: 'コツコツ利確の証！購入総額 ¥200,000 到達',
+    color: '#cbd5e1',
+    emoji: '🥈',
+  },
+  {
+    id: 'gold',
+    title: 'ゴールドコレクター',
+    threshold: 500000,
+    description: '凄腕デイトレーダー！購入総額 ¥500,000 到達',
+    color: '#facc15',
+    emoji: '🥇',
+  },
+  {
+    id: 'platinum',
+    title: 'プラチナコレクター',
+    threshold: 1000000,
+    description: '大台の100万円突破！購入総額 ¥1,000,000 到達',
+    color: '#38bdf8',
+    emoji: '💎',
+  },
+  {
+    id: 'diamond',
+    title: 'ダイヤモンドコレクター',
+    threshold: 3000000,
+    description: 'ハイエンド制覇圏内！購入総額 ¥3,000,000 到達',
+    color: '#a855f7',
+    emoji: '💠',
+  },
+  {
+    id: 'legend',
+    title: 'イビデン神トレーダー',
+    threshold: 5000000,
+    description: '4062を極めし者！購入総額 ¥5,000,000 到達',
+    color: '#f97316',
+    emoji: '👑',
+  },
+  {
+    id: 'emperor',
+    title: 'タカラトミーモール覇者',
+    threshold: 10000000,
+    description: '伝説の1,000万円到達！モール完全制覇',
+    color: '#ec4899',
+    emoji: '🏆',
+  },
+];
+
 export const MALL_CATEGORIES: Array<{ key: MallCategory | 'all'; label: string }> = [
   { key: 'all', label: 'すべて' },
   { key: 'tomica', label: 'トミカ' },

@@ -10,6 +10,7 @@ import { SummaryModal } from './components/SummaryModal';
 import { TakaraTomyMallPanel } from './components/TakaraTomyMallPanel';
 import {
   DEFAULT_MALL_PRODUCTS,
+  MALL_TROPHIES,
   MallProduct,
   OwnedMallItem,
 } from './data/takaraTomyCatalog';
@@ -934,9 +935,22 @@ export default function App() {
             ];
         return { ...prev, ownedItems: nextOwned };
       });
-      showToast(`「${product.name}」をデモ購入しました！`);
+      const prevTotalSpent = mallTotalSpent;
+      const nextTotalSpent = prevTotalSpent + product.price;
+      const newlyUnlocked = MALL_TROPHIES.filter(
+        (t) => prevTotalSpent < t.threshold && nextTotalSpent >= t.threshold
+      );
+
+      if (newlyUnlocked.length > 0) {
+        const top = newlyUnlocked[newlyUnlocked.length - 1];
+        showToast(
+          `${top.emoji} トロフィー獲得！「${top.title}」(${formatYen(top.threshold)}突破)`
+        );
+      } else {
+        showToast(`「${product.name}」をコレクションに追加しました！`);
+      }
     },
-    [mallWalletBalance, showToast]
+    [mallTotalSpent, mallWalletBalance, showToast]
   );
 
   const handleRefundMallItem = useCallback(

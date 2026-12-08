@@ -4,6 +4,7 @@ import {
   Car,
   ExternalLink,
   Gift,
+  Lock,
   Package,
   PlusCircle,
   RotateCcw,
@@ -11,10 +12,13 @@ import {
   Sparkles,
   Train,
   Trash2,
+  Trophy,
   Wallet,
 } from 'lucide-react';
 import {
+  DEFAULT_MALL_PRODUCTS,
   MALL_CATEGORIES,
+  MALL_TROPHIES,
   MallCategory,
   MallProduct,
   OwnedMallItem,
@@ -137,6 +141,20 @@ export const TakaraTomyMallPanel: React.FC<TakaraTomyMallPanelProps> = ({
     [ownedItems]
   );
 
+  const unlockedTrophies = useMemo(
+    () => MALL_TROPHIES.filter((t) => totalSpent >= t.threshold),
+    [totalSpent]
+  );
+
+  const highestTrophy =
+    unlockedTrophies.length > 0 ? unlockedTrophies[unlockedTrophies.length - 1] : null;
+  const nextTrophy = MALL_TROPHIES.find((t) => totalSpent < t.threshold) ?? null;
+
+  const uniqueDefaultOwned = useMemo(() => {
+    const defaultIds = new Set(DEFAULT_MALL_PRODUCTS.map((p) => p.id));
+    return ownedItems.filter((it) => defaultIds.has(it.productId)).length;
+  }, [ownedItems]);
+
   const filteredProducts = useMemo(() => {
     let list = products.filter((p) => {
       if (selectedCategory !== 'all' && p.category !== selectedCategory) return false;
@@ -197,6 +215,14 @@ export const TakaraTomyMallPanel: React.FC<TakaraTomyMallPanelProps> = ({
               <ShoppingBag size={18} color="#38bdf8" />
               タカラトミーモール
               <span className="mall-demo-tag">デモお買い物</span>
+              {highestTrophy && (
+                <span
+                  className="mall-rank-pill"
+                  style={{ borderColor: highestTrophy.color, color: highestTrophy.color }}
+                >
+                  {highestTrophy.emoji} {highestTrophy.title}
+                </span>
+              )}
             </div>
             <div className="mall-subtitle">
               デイトレで稼いだ確定利益（たまったお金）で好きな商品をデモ購入してコレクションしよう！（やり込み用・定価100倍プライス）
@@ -239,7 +265,7 @@ export const TakaraTomyMallPanel: React.FC<TakaraTomyMallPanelProps> = ({
             className={viewTab === 'collection' ? 'active' : ''}
             onClick={() => setViewTab('collection')}
           >
-            <Package size={12} /> マイコレクション ({totalOwnedCount})
+            <Package size={12} /> マイコレクション ({totalOwnedCount}) / 🏆{unlockedTrophies.length}
           </button>
           <button
             className={viewTab === 'add' ? 'active' : ''}
@@ -371,6 +397,80 @@ export const TakaraTomyMallPanel: React.FC<TakaraTomyMallPanelProps> = ({
 
       {viewTab === 'collection' && (
         <div className="mall-grid-scroll">
+          {/* Trophy Case & Progress */}
+          <div className="trophy-case">
+            <div className="trophy-case-header">
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700, fontSize: 13 }}>
+                <Trophy size={15} color="#facc15" />
+                購入総額トロフィー ({unlockedTrophies.length} / {MALL_TROPHIES.length})
+              </div>
+              <div className="tabular" style={{ fontSize: 11, color: '#93a3bc' }}>
+                購入総額: <strong style={{ color: '#fbbf24' }}>{formatYen(totalSpent)}</strong>
+                {' / '}
+                図鑑コンプ: <strong style={{ color: '#e6edf7' }}>{uniqueDefaultOwned}/{DEFAULT_MALL_PRODUCTS.length}種</strong>
+              </div>
+            </div>
+
+            {nextTrophy ? (
+              <div className="trophy-progress-wrap tabular">
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, marginBottom: 4 }}>
+                  <span>
+                    次のトロフィー: <strong style={{ color: nextTrophy.color }}>{nextTrophy.emoji} {nextTrophy.title}</strong>
+                  </span>
+                  <span>
+                    あと <strong>{formatYen(nextTrophy.threshold - totalSpent)}</strong>
+                  </span>
+                </div>
+                <div className="trophy-progress-track">
+                  <div
+                    className="trophy-progress-fill"
+                    style={{
+                      width: `${Math.min(100, (totalSpent / nextTrophy.threshold) * 100)}%`,
+                      background: nextTrophy.color,
+                    }}
+                  />
+                </div>
+              </div>
+            ) : (
+              <div style={{ fontSize: 12, color: '#facc15', fontWeight: 700, marginBottom: 10 }}>
+                🎉 全トロフィーコンプリート達成！伝説のタカラトミーモール覇者です！
+              </div>
+            )}
+
+            <div className="trophy-grid">
+              {MALL_TROPHIES.map((t) => {
+                const unlocked = totalSpent >= t.threshold;
+                return (
+                  <div
+                    key={t.id}
+                    className={`trophy-item ${unlocked ? 'unlocked' : 'locked'}`}
+                    style={unlocked ? { borderColor: t.color } : undefined}
+                    title={t.description}
+                  >
+                    <div className="trophy-icon">
+                      {unlocked ? (
+                        <span style={{ fontSize: 20 }}>{t.emoji}</span>
+                      ) : (
+                        <Lock size={16} color="#627189" />
+                      )}
+                    </div>
+                    <div className="trophy-info">
+                      <div
+                        className="trophy-name"
+                        style={unlocked ? { color: t.color } : undefined}
+                      >
+                        {t.title}
+                      </div>
+                      <div className="trophy-req tabular">
+                        {formatYen(t.threshold)}〜
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
           {ownedItems.length === 0 ? (
             <div className="mall-empty">
               まだ購入した商品はありません。イビデン（4062）のデイトレで利益を稼いで最初の1台を手に入れよう！
