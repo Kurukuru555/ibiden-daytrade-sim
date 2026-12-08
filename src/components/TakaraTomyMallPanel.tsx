@@ -120,6 +120,7 @@ export const TakaraTomyMallPanel: React.FC<TakaraTomyMallPanelProps> = ({
   const [selectedCategory, setSelectedCategory] = useState<MallCategory | 'all'>('all');
   const [sortMode, setSortMode] = useState<SortMode>('default');
   const [affordableOnly, setAffordableOnly] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
 
   // Custom product form
   const [customName, setCustomName] = useState('');
@@ -156,9 +157,13 @@ export const TakaraTomyMallPanel: React.FC<TakaraTomyMallPanelProps> = ({
   }, [ownedItems]);
 
   const filteredProducts = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
     let list = products.filter((p) => {
       if (selectedCategory !== 'all' && p.category !== selectedCategory) return false;
       if (affordableOnly && p.price > walletBalance) return false;
+      if (q && !p.name.toLowerCase().includes(q) && !p.categoryLabel.toLowerCase().includes(q)) {
+        return false;
+      }
       return true;
     });
     if (sortMode === 'price_asc') {
@@ -167,7 +172,7 @@ export const TakaraTomyMallPanel: React.FC<TakaraTomyMallPanelProps> = ({
       list = [...list].sort((a, b) => b.price - a.price);
     }
     return list;
-  }, [products, selectedCategory, affordableOnly, walletBalance, sortMode]);
+  }, [products, selectedCategory, affordableOnly, walletBalance, sortMode, searchQuery]);
 
   const handleAddSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -277,6 +282,13 @@ export const TakaraTomyMallPanel: React.FC<TakaraTomyMallPanelProps> = ({
 
         {viewTab === 'shop' && (
           <div className="mall-filter-controls">
+            <input
+              type="text"
+              placeholder="商品名で検索 (例: GT-R, ゾイド)"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              style={{ width: 170 }}
+            />
             <button
               className={affordableOnly ? 'active' : ''}
               onClick={() => setAffordableOnly((v) => !v)}

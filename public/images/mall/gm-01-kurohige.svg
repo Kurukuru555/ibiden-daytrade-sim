@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 200" width="320" height="200">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#f8fafc"/>
+      <stop offset="100%" stop-color="#e2e8f0"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="50%" cy="48%" r="46%">
+      <stop offset="0%" stop-color="#f97316" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#f97316" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="320" height="200" fill="url(#bg)"/>
+  <rect width="320" height="200" fill="url(#glow)"/>
+  <rect x="0" y="0" width="320" height="6" fill="#f97316"/>
+  <g>
+        <ellipse cx="160" cy="152" rx="54" ry="10" fill="#0f172a" opacity="0.2"/>
+        <rect x="122" y="76" width="76" height="72" rx="18" fill="#b45309" stroke="#0f172a" stroke-width="3"/>
+        <rect x="122" y="94" width="76" height="8" fill="#475569"/>
+        <rect x="122" y="124" width="76" height="8" fill="#475569"/>
+        <circle cx="160" cy="64" r="18" fill="#fde68a" stroke="#0f172a" stroke-width="2.5"/>
+        <path d="M138 56 L182 56 L174 42 L146 42 Z" fill="#0f172a"/>
+        <path d="M90 100 L122 108" stroke="#ef4444" stroke-width="5" stroke-linecap="round"/>
+        <path d="M230 112 L198 118" stroke="#38bdf8" stroke-width="5" stroke-linecap="round"/>
+      </g>
+  <text x="308" y="190" text-anchor="end" font-family="Segoe UI, Meiryo, sans-serif" font-size="11" font-weight="700" fill="#64748b">ゲーム・その他</text>
+</svg>
