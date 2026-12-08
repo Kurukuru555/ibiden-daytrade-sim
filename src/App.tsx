@@ -75,6 +75,59 @@ interface PersistedMallState {
   customProducts: MallProduct[];
 }
 
+const LEGACY_PRODUCT_ID_MAP: Record<string, string> = {
+  'tm-gtr': 'tm-01-gtr',
+  'pk-pikachu': 'pk-01-pikachu',
+  'tm-prem-skyline': 'tm-07-prem-skyline',
+  'tm-unl-rx7': 'tm-09-unl-rx7',
+  'bx-01': 'bx-01-dransword',
+  'tm-tlv-gtr': 'tm-11-tlv-r32',
+  '4904810070801': 'lc-01-purple',
+  'bx-17': 'bx-06-entry17',
+  'zoids-rmz-001': 'zd-01-rmz-bl',
+  '4904810059714': 'pl-07-shinka-black',
+  '4904810067122': 'pl-05-rc-205',
+  'pk-moncolle-box': 'pk-05-moncolle-set',
+  'tm-slider-50': 'tm-12-slider50',
+  'zoids-az-01': 'zd-04-az-bl',
+  '4904810057468': 'pl-08-shinka-tri',
+  'tf-mp44s': 'tf-05-mp44s',
+  'tf-mpg09': 'tf-06-mpg09',
+};
+
+function migrateOwnedItems(items: OwnedMallItem[]): OwnedMallItem[] {
+  const catalogById = new Map(DEFAULT_MALL_PRODUCTS.map((p) => [p.id, p]));
+  const merged = new Map<string, OwnedMallItem>();
+
+  for (const rawItem of items) {
+    const mappedId = LEGACY_PRODUCT_ID_MAP[rawItem.productId] ?? rawItem.productId;
+    const latest = catalogById.get(mappedId);
+    const normalized: OwnedMallItem = latest
+      ? {
+          ...rawItem,
+          productId: latest.id,
+          name: latest.name,
+          category: latest.category,
+          categoryLabel: latest.categoryLabel,
+          imageUrl: latest.imageUrl,
+          productUrl: latest.productUrl,
+          accentColor: latest.accentColor,
+        }
+      : { ...rawItem, productId: mappedId };
+
+    const existing = merged.get(normalized.productId);
+    if (existing) {
+      merged.set(normalized.productId, {
+        ...existing,
+        quantity: existing.quantity + normalized.quantity,
+      });
+    } else {
+      merged.set(normalized.productId, normalized);
+    }
+  }
+  return Array.from(merged.values());
+}
+
 function loadPersistedMall(): PersistedMallState {
   try {
     const raw = window.localStorage.getItem(MALL_STORAGE_KEY);
@@ -83,7 +136,7 @@ function loadPersistedMall(): PersistedMallState {
       return {
         cumulativeProfit: Number.isFinite(parsed.cumulativeProfit) ? Number(parsed.cumulativeProfit) : 0,
         demoBonus: Number.isFinite(parsed.demoBonus) ? Number(parsed.demoBonus) : 0,
-        ownedItems: Array.isArray(parsed.ownedItems) ? parsed.ownedItems : [],
+        ownedItems: Array.isArray(parsed.ownedItems) ? migrateOwnedItems(parsed.ownedItems) : [],
         customProducts: Array.isArray(parsed.customProducts) ? parsed.customProducts : [],
       };
     }
@@ -998,10 +1051,37 @@ export default function App() {
     [showToast]
   );
 
-  const handleGrantDemoBonus = useCallback(() => {
-    setMallState((prev) => ({ ...prev, demoBonus: prev.demoBonus + 3000 }));
-    showToast('お試しお買い物残高 +¥3,000 を付与しました！');
-  }, [showToast]);
+  const handleExportSaveData = useCallback(() => {
+    const payload = JSON.stringify(mallState);
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard
+        .writeText(payload)
+        .then(() => showToast('セーブコードをクリップボードにコピーしました'))
+        .catch(() => showToast('コピーに失敗しました'));
+    } else {
+      showToast('このブラウザでは自動コピーに未対応です');
+    }
+  }, [mallState, showToast]);
+
+  const handleImportSaveData = useCallback(
+    (rawJson: string) => {
+      try {
+        const parsed = JSON.parse(rawJson) as Partial<PersistedMallState>;
+        if (!parsed || typeof parsed !== 'object') throw new Error('invalid');
+        const nextState: PersistedMallState = {
+          cumulativeProfit: Number.isFinite(parsed.cumulativeProfit) ? Number(parsed.cumulativeProfit) : 0,
+          demoBonus: Number.isFinite(parsed.demoBonus) ? Number(parsed.demoBonus) : 0,
+          ownedItems: Array.isArray(parsed.ownedItems) ? migrateOwnedItems(parsed.ownedItems) : [],
+          customProducts: Array.isArray(parsed.customProducts) ? parsed.customProducts : [],
+        };
+        setMallState(nextState);
+        showToast('セーブデータを復元しました！');
+      } catch {
+        showToast('セーブコードの形式が正しくありません');
+      }
+    },
+    [showToast]
+  );
 
   // Scalping keyboard shortcuts
   useEffect(() => {
@@ -1227,7 +1307,8 @@ export default function App() {
           onRefundItem={handleRefundMallItem}
           onAddCustomProduct={handleAddCustomProduct}
           onDeleteCustomProduct={handleDeleteCustomProduct}
-          onGrantDemoBonus={handleGrantDemoBonus}
+          onExportSaveData={handleExportSaveData}
+          onImportSaveData={handleImportSaveData}
           onBackToTrade={() => {
             setIsMallOpen(false);
             setMobileTab('chart');

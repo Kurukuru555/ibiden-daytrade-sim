@@ -35,7 +35,8 @@ interface TakaraTomyMallPanelProps {
   onRefundItem: (productId: string) => void;
   onAddCustomProduct: (product: Omit<MallProduct, 'id' | 'isCustom'>) => void;
   onDeleteCustomProduct: (id: string) => void;
-  onGrantDemoBonus: () => void;
+  onExportSaveData: () => void;
+  onImportSaveData: (rawJson: string) => void;
   onBackToTrade: () => void;
 }
 
@@ -113,7 +114,8 @@ export const TakaraTomyMallPanel: React.FC<TakaraTomyMallPanelProps> = ({
   onRefundItem,
   onAddCustomProduct,
   onDeleteCustomProduct,
-  onGrantDemoBonus,
+  onExportSaveData,
+  onImportSaveData,
   onBackToTrade,
 }) => {
   const [viewTab, setViewTab] = useState<MallViewTab>('shop');
@@ -121,6 +123,8 @@ export const TakaraTomyMallPanel: React.FC<TakaraTomyMallPanelProps> = ({
   const [sortMode, setSortMode] = useState<SortMode>('default');
   const [affordableOnly, setAffordableOnly] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const [restoreText, setRestoreText] = useState('');
+  const [showBackupBox, setShowBackupBox] = useState(false);
 
   // Custom product form
   const [customName, setCustomName] = useState('');
@@ -246,13 +250,6 @@ export const TakaraTomyMallPanel: React.FC<TakaraTomyMallPanelProps> = ({
           <div className="mall-wallet-sub">
             <span>累計獲得利益: {formatYen(cumulativeProfit, true)}</span>
             <span>購入済総額: {formatYen(totalSpent)}</span>
-            <button
-              onClick={onGrantDemoBonus}
-              style={{ padding: '2px 6px', fontSize: 10 }}
-              title="お買い物テスト用にデモ残高を +3,000円 追加"
-            >
-              +3千円お試し付与
-            </button>
           </div>
         </div>
       </div>
@@ -532,6 +529,43 @@ export const TakaraTomyMallPanel: React.FC<TakaraTomyMallPanelProps> = ({
               ))}
             </div>
           )}
+
+          {/* Save Data Backup / Restore for version safety & device transfer */}
+          <div style={{ marginTop: 16, paddingTop: 12, borderTop: '1px solid #252e40' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6 }}>
+              <span style={{ fontSize: 11, color: '#93a3bc' }}>
+                セーブデータは自動保存されます（VerUPでも維持）
+              </span>
+              <div style={{ display: 'flex', gap: 6 }}>
+                <button onClick={onExportSaveData}>セーブコードをコピー</button>
+                <button onClick={() => setShowBackupBox((v) => !v)}>
+                  {showBackupBox ? '閉じる' : 'セーブコードから復元'}
+                </button>
+              </div>
+            </div>
+            {showBackupBox && (
+              <div style={{ marginTop: 8, display: 'flex', gap: 6 }}>
+                <input
+                  type="text"
+                  placeholder="コピーしたセーブコードを貼り付け"
+                  value={restoreText}
+                  onChange={(e) => setRestoreText(e.target.value)}
+                  style={{ flex: 1 }}
+                />
+                <button
+                  className="primary"
+                  onClick={() => {
+                    if (!restoreText.trim()) return;
+                    onImportSaveData(restoreText.trim());
+                    setRestoreText('');
+                    setShowBackupBox(false);
+                  }}
+                >
+                  復元する
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       )}
 
