@@ -199,7 +199,7 @@ export const TakaraTomyMallPanel: React.FC<TakaraTomyMallPanelProps> = ({
               <span className="mall-demo-tag">デモお買い物</span>
             </div>
             <div className="mall-subtitle">
-              デイトレで稼いだ確定利益（たまったお金）で好きな商品をデモ購入してコレクションしよう！
+              デイトレで稼いだ確定利益（たまったお金）で好きな商品をデモ購入してコレクションしよう！（やり込み用・定価100倍プライス）
             </div>
           </div>
         </div>
