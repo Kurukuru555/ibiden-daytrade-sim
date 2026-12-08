@@ -1194,15 +1194,74 @@ input:focus {
     display: none !important;
   }
 
+  /* When Mall is open on mobile, hide trade header & price strip so products appear right at the top */
+  .app-shell.mall-mode .header-bar,
+  .app-shell.mall-mode .mobile-status-strip {
+    display: none !important;
+  }
+
+  .app-shell.mall-mode .mall-shell {
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    padding-top: env(safe-area-inset-top, 0px);
+  }
+
+  .app-shell.mall-mode .mall-grid-scroll {
+    overflow-y: visible;
+    flex: 0 0 auto;
+    padding: 8px 10px 20px;
+  }
+
   .mall-hero {
-    flex-direction: column;
-    align-items: stretch;
-    padding: 10px 12px;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    padding: 8px 10px;
     gap: 8px;
   }
 
+  .mall-title {
+    font-size: 13px;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+
+  .mall-subtitle,
+  .mall-demo-tag {
+    display: none;
+  }
+
   .mall-wallet-box {
-    align-items: flex-start;
+    align-items: flex-end;
+    padding: 4px 8px;
+  }
+
+  .mall-wallet-main strong {
+    font-size: 15px !important;
+  }
+
+  .mall-wallet-sub {
+    gap: 5px;
+    font-size: 9px;
+  }
+
+  .mall-toolbar {
+    padding: 6px 10px;
+    gap: 6px;
+  }
+
+  .mall-filter-controls {
+    width: 100%;
+  }
+
+  .mall-filter-controls input {
+    flex: 1;
+    width: auto !important;
+    min-width: 110px;
+  }
+
+  .mall-cat-bar {
+    padding: 6px 10px;
   }
 
   .mall-grid {
@@ -1211,11 +1270,21 @@ input:focus {
   }
 
   .mall-card-visual {
-    height: 118px;
+    height: 112px;
+  }
+
+  .mall-card-body {
+    padding: 7px;
+    gap: 4px;
   }
 
   .mall-card-name {
     font-size: 11px;
+    min-height: 29px;
+  }
+
+  .mall-card-price {
+    font-size: 14px;
   }
 }
 

@@ -1129,7 +1129,7 @@ export default function App() {
 
   return (
     <div
-      className="app-shell"
+      className={`app-shell ${isMallOpen ? 'mall-mode' : ''}`}
       onDragOver={(e) => e.preventDefault()}
       onDrop={handleGlobalDrop}
     >
