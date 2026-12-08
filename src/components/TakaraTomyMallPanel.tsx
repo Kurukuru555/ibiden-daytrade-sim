@@ -1,0 +1,495 @@
+import React, { useMemo, useState } from 'react';
+import {
+  ArrowLeft,
+  Car,
+  ExternalLink,
+  Gift,
+  Package,
+  PlusCircle,
+  RotateCcw,
+  ShoppingBag,
+  Sparkles,
+  Train,
+  Trash2,
+  Wallet,
+} from 'lucide-react';
+import {
+  MALL_CATEGORIES,
+  MallCategory,
+  MallProduct,
+  OwnedMallItem,
+} from '../data/takaraTomyCatalog';
+import { formatYen } from '../utils/tradeEngine';
+
+interface TakaraTomyMallPanelProps {
+  products: MallProduct[];
+  ownedItems: OwnedMallItem[];
+  walletBalance: number;
+  cumulativeProfit: number;
+  totalSpent: number;
+  onBuyProduct: (product: MallProduct) => void;
+  onRefundItem: (productId: string) => void;
+  onAddCustomProduct: (product: Omit<MallProduct, 'id' | 'isCustom'>) => void;
+  onDeleteCustomProduct: (id: string) => void;
+  onGrantDemoBonus: () => void;
+  onBackToTrade: () => void;
+}
+
+type MallViewTab = 'shop' | 'collection' | 'add';
+type SortMode = 'default' | 'price_asc' | 'price_desc';
+
+const ProductVisual: React.FC<{
+  imageUrl?: string;
+  name: string;
+  category: MallCategory;
+  categoryLabel: string;
+  accentColor: string;
+  badge?: string;
+}> = ({ imageUrl, name, category, categoryLabel, accentColor, badge }) => {
+  const [imgFailed, setImgFailed] = useState(false);
+
+  const showImg = Boolean(imageUrl && !imgFailed);
+
+  const renderIcon = () => {
+    switch (category) {
+      case 'tomica':
+        return <Car size={36} color={accentColor} />;
+      case 'plarail':
+        return <Train size={36} color={accentColor} />;
+      case 'beyblade':
+      case 'tf':
+      case 'zoids':
+        return <Sparkles size={36} color={accentColor} />;
+      default:
+        return <Gift size={36} color={accentColor} />;
+    }
+  };
+
+  return (
+    <div
+      className="mall-card-visual"
+      style={{
+        background: showImg
+          ? '#ffffff'
+          : `radial-gradient(circle at 50% 40%, ${accentColor}30, #0f141e 85%)`,
+      }}
+    >
+      {badge && (
+        <span className="mall-card-badge" style={{ background: accentColor }}>
+          {badge}
+        </span>
+      )}
+      {showImg ? (
+        <img
+          src={imageUrl}
+          alt={name}
+          referrerPolicy="no-referrer"
+          loading="lazy"
+          onError={() => setImgFailed(true)}
+        />
+      ) : (
+        <div className="mall-fallback-visual">
+          {renderIcon()}
+          <span className="mall-fallback-label" style={{ color: accentColor }}>
+            {categoryLabel}
+          </span>
+        </div>
+      )}
+    </div>
+  );
+};
+
+export const TakaraTomyMallPanel: React.FC<TakaraTomyMallPanelProps> = ({
+  products,
+  ownedItems,
+  walletBalance,
+  cumulativeProfit,
+  totalSpent,
+  onBuyProduct,
+  onRefundItem,
+  onAddCustomProduct,
+  onDeleteCustomProduct,
+  onGrantDemoBonus,
+  onBackToTrade,
+}) => {
+  const [viewTab, setViewTab] = useState<MallViewTab>('shop');
+  const [selectedCategory, setSelectedCategory] = useState<MallCategory | 'all'>('all');
+  const [sortMode, setSortMode] = useState<SortMode>('default');
+  const [affordableOnly, setAffordableOnly] = useState(false);
+
+  // Custom product form
+  const [customName, setCustomName] = useState('');
+  const [customPrice, setCustomPrice] = useState('');
+  const [customImgUrl, setCustomImgUrl] = useState('');
+  const [customProdUrl, setCustomProdUrl] = useState('');
+  const [formError, setFormError] = useState<string | null>(null);
+
+  const ownedMap = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const item of ownedItems) {
+      map.set(item.productId, item.quantity);
+    }
+    return map;
+  }, [ownedItems]);
+
+  const totalOwnedCount = useMemo(
+    () => ownedItems.reduce((sum, it) => sum + it.quantity, 0),
+    [ownedItems]
+  );
+
+  const filteredProducts = useMemo(() => {
+    let list = products.filter((p) => {
+      if (selectedCategory !== 'all' && p.category !== selectedCategory) return false;
+      if (affordableOnly && p.price > walletBalance) return false;
+      return true;
+    });
+    if (sortMode === 'price_asc') {
+      list = [...list].sort((a, b) => a.price - b.price);
+    } else if (sortMode === 'price_desc') {
+      list = [...list].sort((a, b) => b.price - a.price);
+    }
+    return list;
+  }, [products, selectedCategory, affordableOnly, walletBalance, sortMode]);
+
+  const handleAddSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    setFormError(null);
+    const trimmedName = customName.trim();
+    const parsedPrice = Math.round(Number(customPrice));
+    if (!trimmedName) {
+      setFormError('商品名を入力してください。');
+      return;
+    }
+    if (!Number.isFinite(parsedPrice) || parsedPrice <= 0) {
+      setFormError('1円以上の正しい価格を入力してください。');
+      return;
+    }
+
+    onAddCustomProduct({
+      name: trimmedName,
+      category: 'custom',
+      categoryLabel: 'カスタム',
+      price: parsedPrice,
+      imageUrl: customImgUrl.trim() || undefined,
+      productUrl: customProdUrl.trim() || 'https://takaratomymall.jp/',
+      badge: 'マイ登録',
+      accentColor: '#38bdf8',
+    });
+
+    setCustomName('');
+    setCustomPrice('');
+    setCustomImgUrl('');
+    setCustomProdUrl('');
+    setViewTab('shop');
+    setSelectedCategory('all');
+  };
+
+  return (
+    <div className="mall-shell">
+      {/* Top Banner */}
+      <div className="mall-hero">
+        <div className="mall-hero-left">
+          <button onClick={onBackToTrade} className="desktop-only-inline">
+            <ArrowLeft size={13} /> トレードに戻る
+          </button>
+          <div>
+            <div className="mall-title">
+              <ShoppingBag size={18} color="#38bdf8" />
+              タカラトミーモール
+              <span className="mall-demo-tag">デモお買い物</span>
+            </div>
+            <div className="mall-subtitle">
+              デイトレで稼いだ確定利益（たまったお金）で好きな商品をデモ購入してコレクションしよう！
+            </div>
+          </div>
+        </div>
+
+        <div className="mall-wallet-box tabular">
+          <div className="mall-wallet-main">
+            <Wallet size={15} color="#22c55e" />
+            <span style={{ color: '#93a3bc', fontSize: 11 }}>使えるお金</span>
+            <strong className="txt-profit" style={{ fontSize: 20 }}>
+              {formatYen(walletBalance)}
+            </strong>
+          </div>
+          <div className="mall-wallet-sub">
+            <span>累計獲得利益: {formatYen(cumulativeProfit, true)}</span>
+            <span>購入済総額: {formatYen(totalSpent)}</span>
+            <button
+              onClick={onGrantDemoBonus}
+              style={{ padding: '2px 6px', fontSize: 10 }}
+              title="お買い物テスト用にデモ残高を +10,000円 追加"
+            >
+              +1万円お試し付与
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Sub-navigation & Filters */}
+      <div className="mall-toolbar">
+        <div className="btn-group">
+          <button
+            className={viewTab === 'shop' ? 'active' : ''}
+            onClick={() => setViewTab('shop')}
+          >
+            <ShoppingBag size={12} /> 商品一覧 ({products.length})
+          </button>
+          <button
+            className={viewTab === 'collection' ? 'active' : ''}
+            onClick={() => setViewTab('collection')}
+          >
+            <Package size={12} /> マイコレクション ({totalOwnedCount})
+          </button>
+          <button
+            className={viewTab === 'add' ? 'active' : ''}
+            onClick={() => setViewTab('add')}
+          >
+            <PlusCircle size={12} /> 商品を追加
+          </button>
+        </div>
+
+        {viewTab === 'shop' && (
+          <div className="mall-filter-controls">
+            <button
+              className={affordableOnly ? 'active' : ''}
+              onClick={() => setAffordableOnly((v) => !v)}
+            >
+              買える商品のみ
+            </button>
+            <select
+              value={sortMode}
+              onChange={(e) => setSortMode(e.target.value as SortMode)}
+            >
+              <option value="default">おすすめ順</option>
+              <option value="price_asc">価格が安い順</option>
+              <option value="price_desc">価格が高い順</option>
+            </select>
+            <a
+              href="https://takaratomymall.jp/"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="mall-ext-link"
+            >
+              公式モール <ExternalLink size={11} />
+            </a>
+          </div>
+        )}
+      </div>
+
+      {viewTab === 'shop' && (
+        <>
+          <div className="mall-cat-bar">
+            {MALL_CATEGORIES.map((c) => (
+              <button
+                key={c.key}
+                className={`ind-chip ${selectedCategory === c.key ? 'on active' : ''}`}
+                onClick={() => setSelectedCategory(c.key)}
+              >
+                {c.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="mall-grid-scroll">
+            {filteredProducts.length === 0 ? (
+              <div className="mall-empty">
+                該当する商品がありません（フィルタを解除するか、デイトレで利益を貯めてみましょう！）
+              </div>
+            ) : (
+              <div className="mall-grid">
+                {filteredProducts.map((p) => {
+                  const canAfford = walletBalance >= p.price;
+                  const shortfall = p.price - walletBalance;
+                  const ownedQty = ownedMap.get(p.id) ?? 0;
+
+                  return (
+                    <div key={p.id} className="mall-card">
+                      <ProductVisual
+                        imageUrl={p.imageUrl}
+                        name={p.name}
+                        category={p.category}
+                        categoryLabel={p.categoryLabel}
+                        accentColor={p.accentColor}
+                        badge={p.badge}
+                      />
+                      <div className="mall-card-body">
+                        <div className="mall-card-cat">
+                          <span>{p.categoryLabel}</span>
+                          {ownedQty > 0 && (
+                            <span className="mall-owned-pill">所持: {ownedQty}個</span>
+                          )}
+                        </div>
+                        <div className="mall-card-name" title={p.name}>
+                          {p.name}
+                        </div>
+                        <div className="mall-card-price tabular">
+                          {formatYen(p.price)}
+                          <span style={{ fontSize: 10, color: '#93a3bc', marginLeft: 3 }}>
+                            (税込)
+                          </span>
+                        </div>
+
+                        <div className="mall-card-actions">
+                          <button
+                            className={canAfford ? 'primary mall-buy-btn' : 'mall-buy-btn'}
+                            disabled={!canAfford}
+                            onClick={() => onBuyProduct(p)}
+                          >
+                            {canAfford
+                              ? 'デモ購入する'
+                              : `あと ${formatYen(shortfall)} 必要`}
+                          </button>
+                          <a
+                            href={p.productUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="mall-icon-link"
+                            title="タカラトミーモール公式で見る"
+                          >
+                            <ExternalLink size={13} />
+                          </a>
+                          {p.isCustom && (
+                            <button
+                              onClick={() => onDeleteCustomProduct(p.id)}
+                              title="カスタム商品を削除"
+                              style={{ padding: '4px 6px' }}
+                            >
+                              <Trash2 size={13} />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </>
+      )}
+
+      {viewTab === 'collection' && (
+        <div className="mall-grid-scroll">
+          {ownedItems.length === 0 ? (
+            <div className="mall-empty">
+              まだ購入した商品はありません。イビデン（4062）のデイトレで利益を稼いで最初の1台を手に入れよう！
+            </div>
+          ) : (
+            <div className="mall-grid">
+              {ownedItems.map((item) => (
+                <div key={item.productId} className="mall-card">
+                  <ProductVisual
+                    imageUrl={item.imageUrl}
+                    name={item.name}
+                    category={item.category}
+                    categoryLabel={item.categoryLabel}
+                    accentColor={item.accentColor}
+                    badge={`×${item.quantity}`}
+                  />
+                  <div className="mall-card-body">
+                    <div className="mall-card-cat">
+                      <span>{item.categoryLabel}</span>
+                      <span className="tabular txt-muted" style={{ fontSize: 10 }}>
+                        最終購入: {item.lastPurchasedAt}
+                      </span>
+                    </div>
+                    <div className="mall-card-name">{item.name}</div>
+                    <div className="mall-card-price tabular">
+                      単価 {formatYen(item.price)} / 計 {formatYen(item.price * item.quantity)}
+                    </div>
+                    <div className="mall-card-actions">
+                      <button
+                        style={{ flex: 1 }}
+                        onClick={() => onRefundItem(item.productId)}
+                      >
+                        <RotateCcw size={12} /> 1個手放す (+{formatYen(item.price)})
+                      </button>
+                      <a
+                        href={item.productUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="mall-icon-link"
+                        title="タカラトミーモール公式で見る"
+                      >
+                        <ExternalLink size={13} />
+                      </a>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {viewTab === 'add' && (
+        <div className="mall-grid-scroll">
+          <form className="mall-add-form" onSubmit={handleAddSubmit}>
+            <h3 style={{ fontSize: 14, marginBottom: 4 }}>
+              タカラトミーモールの欲しい商品をマイリストに追加
+            </h3>
+            <p style={{ fontSize: 11, color: '#93a3bc', marginBottom: 12 }}>
+              タカラトミーモール公式サイトで欲しい商品の画像を右クリック →「画像アドレスをコピー」して貼り付けると、実際の商品画像付きでデモ購入できます。
+            </p>
+
+            <label className="mall-field">
+              <span>商品名 *</span>
+              <input
+                type="text"
+                placeholder="例: トミカ No.78 ホンダ シビック TYPE R"
+                value={customName}
+                onChange={(e) => setCustomName(e.target.value)}
+                className="mobile-num-input"
+              />
+            </label>
+
+            <label className="mall-field">
+              <span>税込価格 (円) *</span>
+              <input
+                type="text"
+                inputMode="numeric"
+                placeholder="例: 550"
+                value={customPrice}
+                onChange={(e) => setCustomPrice(e.target.value.replace(/[^0-9]/g, ''))}
+                className="tabular mobile-num-input"
+              />
+            </label>
+
+            <label className="mall-field">
+              <span>商品画像URL (任意・タカラトミーモール画像URL対応)</span>
+              <input
+                type="text"
+                placeholder="https://takaratomymall.jp/img/goods/..."
+                value={customImgUrl}
+                onChange={(e) => setCustomImgUrl(e.target.value)}
+                className="mobile-num-input"
+              />
+            </label>
+
+            <label className="mall-field">
+              <span>商品ページURL (任意)</span>
+              <input
+                type="text"
+                placeholder="https://takaratomymall.jp/shop/g/g..."
+                value={customProdUrl}
+                onChange={(e) => setCustomProdUrl(e.target.value)}
+                className="mobile-num-input"
+              />
+            </label>
+
+            {formError && (
+              <div className="txt-loss" style={{ fontSize: 11, marginBottom: 8 }}>
+                {formError}
+              </div>
+            )}
+
+            <button type="submit" className="primary" style={{ minHeight: 38, width: '100%' }}>
+              <PlusCircle size={14} /> モールに追加する
+            </button>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+};

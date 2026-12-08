@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { CandlestickChart, Clock, Layers, ListOrdered } from 'lucide-react';
+import { CandlestickChart, Clock, Layers, ListOrdered, ShoppingBag } from 'lucide-react';
 import { BottomTabsPanel } from './components/BottomTabsPanel';
 import { ChartPanel } from './components/ChartPanel';
 import { DataImportModal } from './components/DataImportModal';
@@ -7,6 +7,12 @@ import { HeaderBar } from './components/HeaderBar';
 import { NanpinConfirmModal } from './components/NanpinConfirmModal';
 import { OrderBoardPanel } from './components/OrderBoardPanel';
 import { SummaryModal } from './components/SummaryModal';
+import { TakaraTomyMallPanel } from './components/TakaraTomyMallPanel';
+import {
+  DEFAULT_MALL_PRODUCTS,
+  MallProduct,
+  OwnedMallItem,
+} from './data/takaraTomyCatalog';
 import {
   ClosedTrade,
   DayDataset,
@@ -58,7 +64,33 @@ interface PendingNanpinRequest {
 
 const SPEEDS: PlaybackSpeed[] = [1, 2, 5, 10, 30];
 const CAPITAL_STORAGE_KEY = 'ibiden_sim_initial_capital';
+const MALL_STORAGE_KEY = 'ibiden_sim_takara_mall_v1';
 const MARGIN_LEVERAGE = 3.3;
+
+interface PersistedMallState {
+  cumulativeProfit: number;
+  demoBonus: number;
+  ownedItems: OwnedMallItem[];
+  customProducts: MallProduct[];
+}
+
+function loadPersistedMall(): PersistedMallState {
+  try {
+    const raw = window.localStorage.getItem(MALL_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<PersistedMallState>;
+      return {
+        cumulativeProfit: Number.isFinite(parsed.cumulativeProfit) ? Number(parsed.cumulativeProfit) : 0,
+        demoBonus: Number.isFinite(parsed.demoBonus) ? Number(parsed.demoBonus) : 0,
+        ownedItems: Array.isArray(parsed.ownedItems) ? parsed.ownedItems : [],
+        customProducts: Array.isArray(parsed.customProducts) ? parsed.customProducts : [],
+      };
+    }
+  } catch {
+    // ignore
+  }
+  return { cumulativeProfit: 0, demoBonus: 0, ownedItems: [], customProducts: [] };
+}
 
 export default function App() {
   // Dataset state
@@ -78,7 +110,43 @@ export default function App() {
 
   // Chart UI state (on mobile start with RSI/MACD collapsed for larger candle area)
   const [timeframe, setTimeframe] = useState<Timeframe>('1m');
-  const [mobileTab, setMobileTab] = useState<'chart' | 'order' | 'positions'>('chart');
+  const [mobileTab, setMobileTab] = useState<'chart' | 'order' | 'positions' | 'mall'>('chart');
+  const [isMallOpen, setIsMallOpen] = useState(false);
+
+  // Takara Tomy Mall reward wallet & collection (persisted)
+  const [mallState, setMallState] = useState<PersistedMallState>(() => loadPersistedMall());
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(MALL_STORAGE_KEY, JSON.stringify(mallState));
+    } catch {
+      // ignore
+    }
+  }, [mallState]);
+
+  const addEarnedProfitToMall = useCallback((delta: number) => {
+    if (delta > 0) {
+      setMallState((prev) => ({
+        ...prev,
+        cumulativeProfit: prev.cumulativeProfit + Math.round(delta),
+      }));
+    }
+  }, []);
+
+  const allMallProducts = useMemo(
+    () => [...mallState.customProducts, ...DEFAULT_MALL_PRODUCTS],
+    [mallState.customProducts]
+  );
+
+  const mallTotalSpent = useMemo(
+    () => mallState.ownedItems.reduce((sum, it) => sum + it.price * it.quantity, 0),
+    [mallState.ownedItems]
+  );
+
+  const mallWalletBalance = Math.max(
+    0,
+    mallState.cumulativeProfit + mallState.demoBonus - mallTotalSpent
+  );
   const [visibility, setVisibility] = useState<IndicatorVisibility>(() => {
     const isMobile = typeof window !== 'undefined' && window.innerWidth <= 820;
     return {
@@ -420,6 +488,9 @@ export default function App() {
           realizedPnlRef.current = rPnl;
           pendingOrdersRef.current = remaining;
 
+          const profitGain = newClosed.reduce((s, t) => s + (t.pnl > 0 ? t.pnl : 0), 0);
+          if (profitGain > 0) addEarnedProfitToMall(profitGain);
+
           setPosition(pos);
           setPendingOrders(remaining);
           setRealizedPnl(rPnl);
@@ -457,6 +528,7 @@ export default function App() {
           });
           positionRef.current = res.nextPosition;
           realizedPnlRef.current += res.realizedDelta;
+          if (res.realizedDelta > 0) addEarnedProfitToMall(res.realizedDelta);
           setPosition(res.nextPosition);
           setRealizedPnl(realizedPnlRef.current);
           setExecutions((prev) => [...prev, ...res.executions]);
@@ -475,7 +547,7 @@ export default function App() {
 
       return false;
     },
-    [showToast]
+    [addEarnedProfitToMall, showToast]
   );
 
   // Keep latest advanceTick in ref so setInterval doesn't tear down & rebuild every tick
@@ -587,15 +659,15 @@ export default function App() {
     }
   }, [barIndex, currentBarTicks, currentDay, isEnded, processTickExecutions, showToast, stepIndex]);
 
-  // Stable replay timer (pauses automatically while nanpin modal is open)
+  // Stable replay timer (pauses automatically while nanpin modal or mall is open)
   useEffect(() => {
-    if (!isPlaying || isEnded || !currentDay || nanpinReq) return;
+    if (!isPlaying || isEnded || !currentDay || nanpinReq || isMallOpen) return;
     const intervalMs = Math.max(55, Math.round(60000 / TICKS_PER_BAR / speed));
     const timer = window.setInterval(() => {
       advanceTickRef.current();
     }, intervalMs);
     return () => window.clearInterval(timer);
-  }, [isPlaying, isEnded, currentDay, speed, nanpinReq]);
+  }, [isPlaying, isEnded, currentDay, speed, nanpinReq, isMallOpen]);
 
   // Execute an order (after passing or confirming discipline checks)
   const commitOrder = useCallback(
@@ -619,6 +691,7 @@ export default function App() {
         });
         positionRef.current = res.nextPosition;
         realizedPnlRef.current += res.realizedDelta;
+        if (res.realizedDelta > 0) addEarnedProfitToMall(res.realizedDelta);
         setPosition(res.nextPosition);
         setRealizedPnl(realizedPnlRef.current);
         setExecutions((prev) => [...prev, ...res.executions]);
@@ -660,6 +733,7 @@ export default function App() {
           });
           positionRef.current = res.nextPosition;
           realizedPnlRef.current += res.realizedDelta;
+          if (res.realizedDelta > 0) addEarnedProfitToMall(res.realizedDelta);
           setPosition(res.nextPosition);
           setRealizedPnl(realizedPnlRef.current);
           setExecutions((prev) => [...prev, ...res.executions]);
@@ -679,7 +753,7 @@ export default function App() {
         );
       }
     },
-    [currentMinuteOfDay, currentPrice, currentTimestampSec, displayTime, showToast]
+    [addEarnedProfitToMall, currentMinuteOfDay, currentPrice, currentTimestampSec, displayTime, showToast]
   );
 
   // Order submission entry point with discipline guard checks
@@ -827,12 +901,100 @@ export default function App() {
     showToast('ランダム練習モード開始（日付を隠しています）');
   }, [days, initDaySession, selectedDayIdx, showToast]);
 
+  // Mall handlers
+  const handleBuyMallProduct = useCallback(
+    (product: MallProduct) => {
+      if (mallWalletBalance < product.price) {
+        showToast('お買い物残高が不足しています');
+        return;
+      }
+      const nowStr = new Date().toLocaleDateString('ja-JP');
+      setMallState((prev) => {
+        const existing = prev.ownedItems.find((i) => i.productId === product.id);
+        const nextOwned = existing
+          ? prev.ownedItems.map((i) =>
+              i.productId === product.id
+                ? { ...i, quantity: i.quantity + 1, lastPurchasedAt: nowStr }
+                : i
+            )
+          : [
+              {
+                productId: product.id,
+                name: product.name,
+                category: product.category,
+                categoryLabel: product.categoryLabel,
+                price: product.price,
+                imageUrl: product.imageUrl,
+                productUrl: product.productUrl,
+                accentColor: product.accentColor,
+                quantity: 1,
+                lastPurchasedAt: nowStr,
+              },
+              ...prev.ownedItems,
+            ];
+        return { ...prev, ownedItems: nextOwned };
+      });
+      showToast(`「${product.name}」をデモ購入しました！`);
+    },
+    [mallWalletBalance, showToast]
+  );
+
+  const handleRefundMallItem = useCallback(
+    (productId: string) => {
+      setMallState((prev) => {
+        const target = prev.ownedItems.find((i) => i.productId === productId);
+        if (!target) return prev;
+        const nextOwned =
+          target.quantity > 1
+            ? prev.ownedItems.map((i) =>
+                i.productId === productId ? { ...i, quantity: i.quantity - 1 } : i
+              )
+            : prev.ownedItems.filter((i) => i.productId !== productId);
+        return { ...prev, ownedItems: nextOwned };
+      });
+      showToast('コレクションから1個手放して残高に戻しました');
+    },
+    [showToast]
+  );
+
+  const handleAddCustomProduct = useCallback(
+    (prod: Omit<MallProduct, 'id' | 'isCustom'>) => {
+      const created: MallProduct = {
+        ...prod,
+        id: nextId('custom_mall'),
+        isCustom: true,
+      };
+      setMallState((prev) => ({
+        ...prev,
+        customProducts: [created, ...prev.customProducts],
+      }));
+      showToast(`「${prod.name}」をモールに追加しました`);
+    },
+    [showToast]
+  );
+
+  const handleDeleteCustomProduct = useCallback(
+    (id: string) => {
+      setMallState((prev) => ({
+        ...prev,
+        customProducts: prev.customProducts.filter((p) => p.id !== id),
+      }));
+      showToast('カスタム商品を削除しました');
+    },
+    [showToast]
+  );
+
+  const handleGrantDemoBonus = useCallback(() => {
+    setMallState((prev) => ({ ...prev, demoBonus: prev.demoBonus + 10000 }));
+    showToast('お試しお買い物残高 +¥10,000 を付与しました！');
+  }, [showToast]);
+
   // Scalping keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement)?.tagName;
       if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
-      if (importOpen || summaryOpen || nanpinReq) return;
+      if (importOpen || summaryOpen || nanpinReq || isMallOpen) return;
 
       if (e.code === 'Space') {
         e.preventDefault();
@@ -870,6 +1032,7 @@ export default function App() {
     importOpen,
     summaryOpen,
     nanpinReq,
+    isMallOpen,
     isEnded,
     handleSubmitOrder,
     handleQuickClose,
@@ -981,6 +1144,15 @@ export default function App() {
         onOpenImport={() => setImportOpen(true)}
         onOpenSummary={() => setSummaryOpen(true)}
         dataSourceLabel={dataSourceLabel}
+        isMallOpen={isMallOpen}
+        onToggleMall={() => {
+          setIsMallOpen((open) => {
+            const next = !open;
+            setMobileTab(next ? 'mall' : 'chart');
+            return next;
+          });
+        }}
+        mallWalletBalance={mallWalletBalance}
       />
 
       {/* Mobile Persistent Status Strip */}
@@ -1030,6 +1202,24 @@ export default function App() {
         </div>
       </div>
 
+      {isMallOpen ? (
+        <TakaraTomyMallPanel
+          products={allMallProducts}
+          ownedItems={mallState.ownedItems}
+          walletBalance={mallWalletBalance}
+          cumulativeProfit={mallState.cumulativeProfit}
+          totalSpent={mallTotalSpent}
+          onBuyProduct={handleBuyMallProduct}
+          onRefundItem={handleRefundMallItem}
+          onAddCustomProduct={handleAddCustomProduct}
+          onDeleteCustomProduct={handleDeleteCustomProduct}
+          onGrantDemoBonus={handleGrantDemoBonus}
+          onBackToTrade={() => {
+            setIsMallOpen(false);
+            setMobileTab('chart');
+          }}
+        />
+      ) : (
       <main className="workspace-grid">
         <div
           className={`left-column ${
@@ -1159,32 +1349,57 @@ export default function App() {
           mobileActive={mobileTab === 'order'}
         />
       </main>
+      )}
 
-      {/* Mobile Bottom Navigation */}
+      {/* Mobile Bottom Navigation (4 tabs including Takara Tomy Mall) */}
       <nav className="mobile-only mobile-bottom-nav">
         <button
-          className={`mobile-nav-btn ${mobileTab === 'chart' ? 'active' : ''}`}
-          onClick={() => setMobileTab('chart')}
+          className={`mobile-nav-btn ${!isMallOpen && mobileTab === 'chart' ? 'active' : ''}`}
+          onClick={() => {
+            setIsMallOpen(false);
+            setMobileTab('chart');
+          }}
         >
           <CandlestickChart size={18} />
           <span>チャート</span>
         </button>
         <button
-          className={`mobile-nav-btn ${mobileTab === 'order' ? 'active' : ''}`}
-          onClick={() => setMobileTab('order')}
+          className={`mobile-nav-btn ${!isMallOpen && mobileTab === 'order' ? 'active' : ''}`}
+          onClick={() => {
+            setIsMallOpen(false);
+            setMobileTab('order');
+          }}
         >
           <Layers size={18} />
-          <span>板・詳細注文</span>
+          <span>板・注文</span>
         </button>
         <button
-          className={`mobile-nav-btn ${mobileTab === 'positions' ? 'active' : ''}`}
-          onClick={() => setMobileTab('positions')}
+          className={`mobile-nav-btn ${!isMallOpen && mobileTab === 'positions' ? 'active' : ''}`}
+          onClick={() => {
+            setIsMallOpen(false);
+            setMobileTab('positions');
+          }}
         >
           <ListOrdered size={18} />
           <span>建玉・履歴</span>
           {(hasPosition || pendingOrders.length > 0) && (
             <span className="mobile-nav-badge">
               {(hasPosition ? 1 : 0) + pendingOrders.length}
+            </span>
+          )}
+        </button>
+        <button
+          className={`mobile-nav-btn ${isMallOpen ? 'active' : ''}`}
+          onClick={() => {
+            setIsMallOpen(true);
+            setMobileTab('mall');
+          }}
+        >
+          <ShoppingBag size={18} />
+          <span>モール</span>
+          {mallState.ownedItems.length > 0 && (
+            <span className="mobile-nav-badge" style={{ background: '#0284c7' }}>
+              {mallState.ownedItems.reduce((s, i) => s + i.quantity, 0)}
             </span>
           )}
         </button>

@@ -6,11 +6,13 @@ import {
   RotateCcw,
   ShieldAlert,
   ShieldCheck,
+  ShoppingBag,
   Shuffle,
   SkipForward,
   Upload,
 } from 'lucide-react';
 import { DayDataset, DisciplineSettings, PlaybackSpeed } from '../types/trading';
+import { formatYen } from '../utils/tradeEngine';
 
 interface HeaderBarProps {
   days: DayDataset[];
@@ -33,6 +35,9 @@ interface HeaderBarProps {
   onOpenImport: () => void;
   onOpenSummary: () => void;
   dataSourceLabel: string;
+  isMallOpen: boolean;
+  onToggleMall: () => void;
+  mallWalletBalance: number;
 }
 
 const SPEEDS: PlaybackSpeed[] = [1, 2, 5, 10, 30];
@@ -58,6 +63,9 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
   onOpenImport,
   onOpenSummary,
   dataSourceLabel,
+  isMallOpen,
+  onToggleMall,
+  mallWalletBalance,
 }) => {
   return (
     <header className="header-bar">
@@ -154,6 +162,16 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
         <button onClick={onOpenSummary}>
           <BarChart3 size={13} />
           戦績
+        </button>
+
+        <button
+          className={isMallOpen ? 'primary' : 'mall-header-btn'}
+          onClick={onToggleMall}
+          title="たまった利益でタカラトミーモールの商品をデモ購入"
+        >
+          <ShoppingBag size={13} />
+          タカラトミーモール
+          <span className="mall-header-bal tabular">{formatYen(mallWalletBalance)}</span>
         </button>
       </div>
     </header>
