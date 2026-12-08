@@ -230,7 +230,7 @@ export const TakaraTomyMallPanel: React.FC<TakaraTomyMallPanelProps> = ({
               )}
             </div>
             <div className="mall-subtitle">
-              デイトレで稼いだ確定利益（たまったお金）で好きな商品をデモ購入してコレクションしよう！（やり込み用・定価100倍プライス）
+              デイトレで稼いだ確定利益（たまったお金）で好きな商品をデモ購入してコレクションしよう！
             </div>
           </div>
         </div>
@@ -249,9 +249,9 @@ export const TakaraTomyMallPanel: React.FC<TakaraTomyMallPanelProps> = ({
             <button
               onClick={onGrantDemoBonus}
               style={{ padding: '2px 6px', fontSize: 10 }}
-              title="お買い物テスト用にデモ残高を +10,000円 追加"
+              title="お買い物テスト用にデモ残高を +3,000円 追加"
             >
-              +1万円お試し付与
+              +3千円お試し付与
             </button>
           </div>
         </div>

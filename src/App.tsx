@@ -999,8 +999,8 @@ export default function App() {
   );
 
   const handleGrantDemoBonus = useCallback(() => {
-    setMallState((prev) => ({ ...prev, demoBonus: prev.demoBonus + 10000 }));
-    showToast('お試しお買い物残高 +¥10,000 を付与しました！');
+    setMallState((prev) => ({ ...prev, demoBonus: prev.demoBonus + 3000 }));
+    showToast('お試しお買い物残高 +¥3,000 を付与しました！');
   }, [showToast]);
 
   // Scalping keyboard shortcuts
