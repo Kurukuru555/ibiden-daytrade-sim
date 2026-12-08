@@ -45,12 +45,13 @@ type SortMode = 'default' | 'price_asc' | 'price_desc';
 
 const ProductVisual: React.FC<{
   imageUrl?: string;
+  imageFilter?: string;
   name: string;
   category: MallCategory;
   categoryLabel: string;
   accentColor: string;
   badge?: string;
-}> = ({ imageUrl, name, category, categoryLabel, accentColor, badge }) => {
+}> = ({ imageUrl, imageFilter, name, category, categoryLabel, accentColor, badge }) => {
   const [imgFailed, setImgFailed] = useState(false);
 
   const showImg = Boolean(imageUrl && !imgFailed);
@@ -90,6 +91,7 @@ const ProductVisual: React.FC<{
           alt={name}
           referrerPolicy="no-referrer"
           loading="lazy"
+          style={imageFilter ? { filter: imageFilter } : undefined}
           onError={() => setImgFailed(true)}
         />
       ) : (
@@ -342,6 +344,7 @@ export const TakaraTomyMallPanel: React.FC<TakaraTomyMallPanelProps> = ({
                     <div key={p.id} className="mall-card">
                       <ProductVisual
                         imageUrl={p.imageUrl}
+                        imageFilter={p.imageFilter}
                         name={p.name}
                         category={p.category}
                         categoryLabel={p.categoryLabel}
@@ -490,6 +493,7 @@ export const TakaraTomyMallPanel: React.FC<TakaraTomyMallPanelProps> = ({
                 <div key={item.productId} className="mall-card">
                   <ProductVisual
                     imageUrl={item.imageUrl}
+                    imageFilter={item.imageFilter}
                     name={item.name}
                     category={item.category}
                     categoryLabel={item.categoryLabel}

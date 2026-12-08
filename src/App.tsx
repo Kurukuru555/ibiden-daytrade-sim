@@ -110,6 +110,7 @@ function migrateOwnedItems(items: OwnedMallItem[]): OwnedMallItem[] {
           category: latest.category,
           categoryLabel: latest.categoryLabel,
           imageUrl: latest.imageUrl,
+          imageFilter: latest.imageFilter,
           productUrl: latest.productUrl,
           accentColor: latest.accentColor,
         }
@@ -979,6 +980,7 @@ export default function App() {
                 categoryLabel: product.categoryLabel,
                 price: product.price,
                 imageUrl: product.imageUrl,
+                imageFilter: product.imageFilter,
                 productUrl: product.productUrl,
                 accentColor: product.accentColor,
                 quantity: 1,
